@@ -228,10 +228,6 @@ namespace sparrow
                     REQUIRE(val.has_value());
                 }
 
-#if SPARROW_GCC_11_2_WORKAROUND
-                using variant_type = std::decay_t<decltype(uarr[0])>;
-                using base_type = typename variant_type::base_type;
-#endif
                 // 0
                 std::visit(
                     [](auto&& arg)
@@ -247,11 +243,7 @@ namespace sparrow
                         }
                     },
 
-#if SPARROW_GCC_11_2_WORKAROUND
-                    static_cast<const base_type&>(uarr[0])
-#else
-                    uarr[0]
-#endif
+                    static_cast<array_traits::const_reference>(uarr[0])
                 );
 
                 // 1
@@ -268,11 +260,7 @@ namespace sparrow
                             CHECK(false);
                         }
                     },
-#if SPARROW_GCC_11_2_WORKAROUND
-                    static_cast<const base_type&>(uarr[1])
-#else
-                    uarr[1]
-#endif
+                    static_cast<array_traits::const_reference>(uarr[1])
                 );
 
                 // 2
@@ -289,11 +277,7 @@ namespace sparrow
                             CHECK(false);
                         }
                     },
-#if SPARROW_GCC_11_2_WORKAROUND
-                    static_cast<const base_type&>(uarr[2])
-#else
-                    uarr[2]
-#endif
+                    static_cast<array_traits::const_reference>(uarr[2])
                 );
 
                 // 3
@@ -310,11 +294,7 @@ namespace sparrow
                             CHECK(false);
                         }
                     },
-#if SPARROW_GCC_11_2_WORKAROUND
-                    static_cast<const base_type&>(uarr[3])
-#else
-                    uarr[3]
-#endif
+                    static_cast<array_traits::const_reference>(uarr[3])
                 );
             }
         }
@@ -367,6 +347,34 @@ namespace sparrow
             {
                 CHECK_EQ(child.length(), 5);
             }
+
+            SUBCASE("in-place element assignment")
+            {
+                sparse_union_array assigned(test::make_sparse_union_proxy("+us:3,4", 4));
+
+                // Assign a value of an alternative already stored in the union.
+                assigned[0] = make_nullable(float32_t(9.0f));
+                CHECK(assigned[0].has_value());
+                CHECK_NULLABLE_VARIANT_EQ(assigned[0], float32_t(9.0f));
+
+                // Assign a value referenced from the same array.
+                assigned[0] = assigned[2];
+                CHECK_NULLABLE_VARIANT_EQ(assigned[0], float32_t(2.0f));
+
+                // Assign an owned value of a new alternative: a child is created.
+                assigned[1] = array_traits::value_type{make_nullable(std::int32_t(7))};
+                CHECK_NULLABLE_VARIANT_EQ(assigned[1], std::int32_t(7));
+                CHECK_EQ(detail::array_access::get_arrow_proxy(assigned).children().size(), 3);
+                CHECK_EQ(assigned.size(), 4);
+
+                // Assign a nullable value of an existing alternative.
+                assigned[3] = make_nullable(std::uint16_t(8));
+                CHECK_NULLABLE_VARIANT_EQ(assigned[3], std::uint16_t(8));
+
+                // Assign a null value.
+                assigned[2] = make_nullable(std::int32_t(0), false);
+                CHECK_FALSE(assigned[2].has_value());
+            }
         }
 
         TEST_CASE("mutation edge cases")
@@ -381,6 +389,17 @@ namespace sparrow
 
                 CHECK_EQ(uarr.size(), 4);
                 CHECK_EQ(detail::array_access::get_arrow_proxy(uarr).format(), "+us:3,4");
+            }
+
+            SUBCASE("rejects mutations of sliced arrays")
+            {
+                sparse_union_array source(test::make_sparse_union_proxy("+us:3,4", 4));
+                sparse_union_array sliced(detail::array_access::get_arrow_proxy(source).slice(1, 3));
+                CHECK_THROWS_AS(
+                    sliced.set_value(0, array_traits::value_type{make_nullable(float32_t(1.0f))}),
+                    std::logic_error
+                );
+                CHECK_THROWS_AS(sliced[0] = source[0], std::logic_error);
             }
 
             SUBCASE("caches repeated new alternatives")
@@ -655,11 +674,6 @@ namespace sparrow
                 }
             }
 
-#if SPARROW_GCC_11_2_WORKAROUND
-            using variant_type = std::decay_t<decltype(uarr[0])>;
-            using base_type = typename variant_type::base_type;
-#endif
-
             // 0
             std::visit(
                 [](auto&& arg)
@@ -674,11 +688,7 @@ namespace sparrow
                         CHECK(false);
                     }
                 },
-#if SPARROW_GCC_11_2_WORKAROUND
-                static_cast<const base_type&>(uarr[0])
-#else
-                uarr[0]
-#endif
+                static_cast<array_traits::const_reference>(uarr[0])
             );
 
             // 1
@@ -695,11 +705,7 @@ namespace sparrow
                         CHECK(false);
                     }
                 },
-#if SPARROW_GCC_11_2_WORKAROUND
-                static_cast<const base_type&>(uarr[1])
-#else
-                uarr[1]
-#endif
+                static_cast<array_traits::const_reference>(uarr[1])
             );
 
             // 2
@@ -716,11 +722,7 @@ namespace sparrow
                         CHECK(false);
                     }
                 },
-#if SPARROW_GCC_11_2_WORKAROUND
-                static_cast<const base_type&>(uarr[2])
-#else
-                uarr[2]
-#endif
+                static_cast<array_traits::const_reference>(uarr[2])
             );
 
             // 3
@@ -737,11 +739,7 @@ namespace sparrow
                         CHECK(false);
                     }
                 },
-#if SPARROW_GCC_11_2_WORKAROUND
-                static_cast<const base_type&>(uarr[3])
-#else
-                uarr[3]
-#endif
+                static_cast<array_traits::const_reference>(uarr[3])
             );
         }
 
@@ -785,6 +783,32 @@ namespace sparrow
             );
             CHECK_EQ(erased_union.size(), 5);
             CHECK_NULLABLE_VARIANT_EQ(erased_union[2], float32_t(0.0f));
+        }
+
+        TEST_CASE("in-place element assignment")
+        {
+            dense_union_array uarr(test::make_dense_union_proxy("+ud:3,4", 2));
+            const auto initial_size = uarr.size();
+
+            // Assign a value of an alternative already stored in the union.
+            uarr[0] = make_nullable(std::uint16_t(5));
+            CHECK_NULLABLE_VARIANT_EQ(uarr[0], std::uint16_t(5));
+            CHECK_EQ(uarr.size(), initial_size);
+
+            // Assign a value referenced from the same array.
+            const array_traits::value_type expected{static_cast<array_traits::const_reference>(uarr[2])};
+            uarr[1] = uarr[2];
+            CHECK(array_traits::value_type{static_cast<array_traits::const_reference>(uarr[1])} == expected);
+
+            // Assign a value of a new alternative: a child is created and the offsets are rebuilt.
+            uarr[2] = make_nullable(std::string("dense"));
+            CHECK_NULLABLE_VARIANT_EQ(uarr[2], std::string_view("dense"));
+            CHECK_EQ(detail::array_access::get_arrow_proxy(uarr).children().size(), 3);
+            CHECK_EQ(
+                detail::array_access::get_arrow_proxy(uarr).buffers()[1].size() / sizeof(std::int32_t),
+                initial_size
+            );
+            CHECK_EQ(uarr.size(), initial_size);
         }
 
         TEST_CASE("mutation edge cases")

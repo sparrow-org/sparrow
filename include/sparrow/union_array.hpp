@@ -25,6 +25,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -54,6 +55,9 @@ namespace sparrow
 {
     class dense_union_array;
     class sparse_union_array;
+
+    template <class DERIVED>
+    class union_reference;
 
     namespace detail
     {
@@ -236,13 +240,13 @@ namespace sparrow
          * @brief Gets mutable element at specified position.
          *
          * @param i Index of the element to access
-         * @return Value from the appropriate child array
+         * @return Mutable reference to the value stored in the child array indicated by the
+         *         type ID at position i
          *
          * @pre i must be < size()
-         * @post Returns value from child array indicated by type ID
-         * @post Value type depends on the type ID at position i
+         * @post The returned reference can be assigned a value, replacing the element
          */
-        [[nodiscard]] SPARROW_CONSTEXPR_CLANG value_type operator[](size_type i);
+        [[nodiscard]] union_reference<DERIVED> operator[](size_type i);
 
         /**
          * @brief Gets reference to the first element.
@@ -442,6 +446,20 @@ namespace sparrow
          * @brief Resizes the array, inserting `value` when it grows.
          */
         void resize(size_type new_length, const array_traits::value_type& value);
+
+        /**
+         * @brief Replaces the element at \p index with \p value.
+         *
+         * In-place element assignment through \ref union_reference forwards to this method. The
+         * value is materialized into the child matching its type, creating a new child when needed.
+         *
+         * @param index Index of the element to replace
+         * @param value The value to store
+         *
+         * @pre \p index must be < size()
+         * @throws std::logic_error if the array has a non-zero Arrow offset
+         */
+        void set_value(size_type index, const array_traits::value_type& value);
 
         /**
          * @brief Replaces stored values at null positions.
@@ -780,6 +798,107 @@ namespace sparrow
 #if defined(__cpp_lib_format)
         friend struct std::formatter<DERIVED>;
 #endif
+    };
+
+    /**
+     * @brief Mutable reference to one element of a union array.
+     *
+     * Reads expose the value stored in the child array selected by the element's type ID; assigning
+     * replaces the element, creating a child array when the value's type is new.
+     *
+     * References are invalidated by structural mutations of the array (`insert`, `erase`, ...).
+     *
+     * @tparam DERIVED The concrete union array type.
+     */
+    template <class DERIVED>
+    class union_reference
+    {
+    public:
+
+        using array_type = union_array_crtp_base<DERIVED>;
+        using self_type = union_reference;
+        using value_type = array_traits::value_type;
+        using const_reference = array_traits::const_reference;
+
+        /// Constructs a reference to the element at the given index.
+        union_reference(array_type* array, std::size_t index)
+            : p_array(array)
+            , m_index(index)
+        {
+        }
+
+        /**
+         * @brief Replaces the referenced element with \p value.
+         *
+         * @throws std::logic_error if the array has a non-zero Arrow offset.
+         */
+        self_type& operator=(const const_reference& value)
+        {
+            p_array->set_value(m_index, value_type(value));
+            return *this;
+        }
+
+        /// Replaces the referenced element with \p value.
+        self_type& operator=(const value_type& value)
+        {
+            p_array->set_value(m_index, value);
+            return *this;
+        }
+
+        /// Replaces the referenced element with \p value.
+        template <class T, mpl::boolean_like B>
+            requires std::constructible_from<value_type, nullable<T, B>>
+        self_type& operator=(const nullable<T, B>& value)
+        {
+            return operator=(value_type(value));
+        }
+
+        /// Replaces the referenced element with the element referenced by \p rhs.
+        self_type& operator=(const self_type& rhs)
+        {
+            if (p_array != rhs.p_array || m_index != rhs.m_index)
+            {
+                operator=(rhs.materialize());
+            }
+            return *this;
+        }
+
+        /// Replaces the referenced element with the element referenced by \p rhs.
+        self_type& operator=(self_type&& rhs)
+        {
+            return operator=(static_cast<const self_type&>(rhs));
+        }
+
+        /// Materializes the referenced element.
+        operator const_reference() const
+        {
+            return materialize();
+        }
+
+        [[nodiscard]] bool has_value() const
+        {
+            return materialize().has_value();
+        }
+
+        explicit operator bool() const
+        {
+            return has_value();
+        }
+
+        [[nodiscard]] bool operator==(const self_type& rhs) const
+        {
+            return materialize() == rhs.materialize();
+        }
+
+    private:
+
+        [[nodiscard]] const_reference materialize() const
+        {
+            return static_cast<const array_type&>(*p_array)[m_index];
+        }
+
+        array_type* p_array = nullptr;
+        std::size_t m_index = 0;
     };
 
     /**
@@ -1403,9 +1522,10 @@ namespace sparrow
     }
 
     template <class DERIVED>
-    SPARROW_CONSTEXPR_CLANG auto union_array_crtp_base<DERIVED>::operator[](std::size_t i) -> value_type
+    auto union_array_crtp_base<DERIVED>::operator[](std::size_t i) -> union_reference<DERIVED>
     {
-        return static_cast<const derived_type&>(*this)[i];
+        SPARROW_ASSERT_TRUE(i < size());
+        return union_reference<DERIVED>{this, i};
     }
 
     template <class DERIVED>
@@ -2167,6 +2287,26 @@ namespace sparrow
         }
         append_rebuild_entries(entries, pos_index, old_size);
         return this->derived_cast().rebuild_in_place(std::move(entries), std::move(inserted), pos_index);
+    }
+
+    template <class DERIVED>
+    void union_array_crtp_base<DERIVED>::set_value(size_type index, const array_traits::value_type& value)
+    {
+        SPARROW_ASSERT_TRUE(index < size());
+        if (m_proxy.offset() != 0)
+        {
+            throw std::logic_error("union_array::set_value does not support sliced arrays (non-zero offset)");
+        }
+
+        const auto old_size = size();
+        std::vector<detail::union_rebuild_value> entries;
+        entries.reserve(old_size);
+        append_rebuild_entries(entries, 0, index);
+        entries.push_back(detail::union_rebuild_value{.row = 0, .inserted = true});
+        append_rebuild_entries(entries, index + 1, old_size);
+
+        std::vector<array_traits::value_type> inserted{value};
+        static_cast<void>(this->derived_cast().rebuild_in_place(std::move(entries), std::move(inserted), index));
     }
 
     /************************************
