@@ -238,6 +238,85 @@ namespace sparrow
             CHECK_EQ(erased_target.size(), 5);
         }
 
+        TEST_CASE("in-place element assignment")
+        {
+            map_array arr = test::make_map_array();
+
+            // Replace map 0 ({"Dark Knight": 10}) with map 1 (3 entries).
+            arr[0] = arr[1];
+            REQUIRE(arr[0].has_value());
+            CHECK_EQ(arr[0].value().size(), 3);
+            CHECK(arr[0].value().contains(make_nullable<std::string>("Meet the Parents")));
+            CHECK_EQ(arr.size(), 4);
+            CHECK_EQ(arr.raw_keys_array()->get_arrow_proxy().length(), 8);
+
+            // Replace a map with a map from another array.
+            map_array source = test::make_map_array();
+            arr[3] = source[1];
+            CHECK_EQ(arr[3].value().size(), 3);
+            CHECK(arr[3].value().contains(make_nullable<std::string>("Superman")));
+
+            // Assigning null and assigning a value again.
+            arr[1] = nullval;
+            CHECK_FALSE(arr[1].has_value());
+            arr[1] = arr[0];
+            CHECK(arr[1].has_value());
+            CHECK_EQ(arr[1].value().size(), 3);
+
+            // Assigning a borrowed map value.
+            const map_value borrowed = arr[3].value();
+            arr[0] = borrowed;
+            CHECK_EQ(arr[0].value().size(), 3);
+            CHECK(arr[0].value().contains(make_nullable<std::string>("Superman")));
+
+            // The map reference forwards the read API.
+            const auto map0 = arr[0].value();
+            CHECK(map0.contains(make_nullable<std::string>("Superman")));
+            CHECK_EQ(std::distance(map0.begin(), map0.end()), 3);
+        }
+
+        TEST_CASE("non-const iteration yields mutable proxies")
+        {
+            map_array arr = test::make_map_array();
+            std::size_t null_count = 0;
+            for (auto element : arr)
+            {
+                if (!element.has_value())
+                {
+                    ++null_count;
+                }
+            }
+            CHECK_EQ(null_count, 1);
+
+            auto it = arr.begin();
+            *it = arr[1];
+            CHECK_EQ(arr[0].value().size(), 3);
+            CHECK(arr[0].value().contains(make_nullable<std::string>("Meet the Parents")));
+        }
+
+        TEST_CASE("in-place element assignment edge cases")
+        {
+            SUBCASE("rejects mutations of sliced arrays")
+            {
+                map_array source = test::make_map_array();
+                map_array sliced(detail::array_access::get_arrow_proxy(source).slice(1, 3));
+
+                CHECK_THROWS_AS(sliced.set_value(0, source[0].value()), std::logic_error);
+                CHECK_THROWS_AS(sliced[0] = source[0], std::logic_error);
+            }
+
+            SUBCASE("rejects mutations of unsorted maps")
+            {
+                map_array unsorted(
+                    array(string_array{std::vector<std::string>{"b", "a"}}),
+                    array(primitive_array<std::int32_t>{std::vector<std::int32_t>{1, 2}}),
+                    map_array::offset_from_sizes(std::vector<std::size_t>{2, 0})
+                );
+                CHECK_THROWS_AS(unsorted.set_value(0, map_value{}), std::invalid_argument);
+                CHECK_THROWS_AS(unsorted[0] = unsorted[1], std::invalid_argument);
+            }
+        }
+
         TEST_CASE("mutation edge cases")
         {
             SUBCASE("zero-count insertion and empty erasure are no-ops")
@@ -265,7 +344,7 @@ namespace sparrow
                 map_array unsorted(
                     array(string_array{std::vector<std::string>{"b", "a"}}),
                     array(primitive_array<std::int32_t>{std::vector<std::int32_t>{1, 2}}),
-                    map_array::offset_from_sizes(std::vector<std::size_t>{2})
+                    map_array::offset_from_sizes(std::vector<std::size_t>{2, 0})
                 );
 
                 CHECK_FALSE(
