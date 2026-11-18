@@ -18,6 +18,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "sparrow/array.hpp"
@@ -30,29 +31,20 @@ namespace sparrow
     namespace
     {
 
-        array_traits::value_type default_value(const array& source)
+        // Returns the active alternative of value if it is T, nullptr otherwise (also when T is not
+        // an alternative). Unlike a std::visit, this instantiates nothing per alternative.
+        template <class T>
+        const T* get_alternative(const array_traits::value_type& value)
         {
-            return source.visit(
-                []<typename T>(const T& typed_array) -> array_traits::value_type
-                {
-                    using value_type = typename T::inner_value_type;
-                    if constexpr (std::same_as<value_type, array_traits::inner_value_type>)
-                    {
-                        return std::visit(
-                            []<typename U>(const U& value) -> array_traits::value_type
-                            {
-                                using alternative_type = U;
-                                return nullable<alternative_type>(value);
-                            },
-                            value_type{}
-                        );
-                    }
-                    else
-                    {
-                        return nullable<value_type>(value_type{});
-                    }
-                }
-            );
+            using variant_type = array_traits::value_type::base_type;
+            if constexpr (mpl::contains<mpl::rename<variant_type, mpl::typelist>, T>())
+            {
+                return std::get_if<T>(&static_cast<const variant_type&>(value));
+            }
+            else
+            {
+                return nullptr;
+            }
         }
 
         template <class Value>
@@ -244,8 +236,6 @@ namespace sparrow
 
     void insert_element(array& destination, std::size_t pos, const array_traits::value_type& value)
     {
-        using value_variant_type = typename array_traits::value_type::base_type;
-
         destination.visit(
             [&](const auto& destination_impl)
             {
@@ -255,28 +245,8 @@ namespace sparrow
                 };
                 if constexpr (supports_element_insert_v<destination_array_type>)
                 {
-                    bool inserted = false;
-                    std::visit(
-                        [&](const auto& typed_value)
-                        {
-                            if constexpr (std::same_as<
-                                              std::decay_t<decltype(typed_value)>,
-                                              typename destination_array_type::value_type>)
-                            {
-                                auto& mutable_destination = const_cast<destination_array_type&>(destination_impl
-                                );
-                                auto insert_pos = std::next(
-                                    mutable_destination.cbegin(),
-                                    static_cast<std::ptrdiff_t>(pos)
-                                );
-                                mutable_destination.insert(insert_pos, typed_value, 1);
-                                inserted = true;
-                            }
-                        },
-                        static_cast<const value_variant_type&>(value)
-                    );
-
-                    if (!inserted)
+                    const auto* typed_value = get_alternative<typename destination_array_type::value_type>(value);
+                    if (typed_value == nullptr)
                     {
                         throw std::invalid_argument(
                             "insert_element: value type does not match the destination array value "
@@ -284,6 +254,9 @@ namespace sparrow
                             + destination_format + ")"
                         );
                     }
+                    auto& mutable_destination = const_cast<destination_array_type&>(destination_impl);
+                    auto insert_pos = std::next(mutable_destination.cbegin(), static_cast<std::ptrdiff_t>(pos));
+                    mutable_destination.insert(insert_pos, *typed_value, 1);
                 }
                 else
                 {
@@ -346,8 +319,6 @@ namespace sparrow
 
     void set_element(array& destination, std::size_t pos, const array_traits::value_type& value)
     {
-        using value_variant_type = typename array_traits::value_type::base_type;
-
         destination.visit(
             [&](const auto& destination_impl)
             {
@@ -357,27 +328,8 @@ namespace sparrow
                 };
                 if constexpr (supports_element_assign_v<destination_array_type>)
                 {
-                    bool assigned = false;
-                    std::visit(
-                        [&](const auto& typed_value)
-                        {
-                            if constexpr (std::same_as<
-                                              std::decay_t<decltype(typed_value)>,
-                                              typename destination_array_type::value_type>)
-                            {
-                                SPARROW_ASSERT_TRUE(pos < destination_impl.size());
-                                // The layout is owned by a mutable array: writing one element does
-                                // not change its length, so it writes through the very buffers the
-                                // array exposes (unlike insert, which may reallocate).
-                                auto& mutable_destination = const_cast<destination_array_type&>(destination_impl);
-                                mutable_destination[pos] = typed_value;
-                                assigned = true;
-                            }
-                        },
-                        static_cast<const value_variant_type&>(value)
-                    );
-
-                    if (!assigned)
+                    const auto* typed_value = get_alternative<typename destination_array_type::value_type>(value);
+                    if (typed_value == nullptr)
                     {
                         throw std::invalid_argument(
                             "set_element: value type does not match the destination array value "
@@ -385,6 +337,12 @@ namespace sparrow
                             + destination_format + ")"
                         );
                     }
+                    SPARROW_ASSERT_TRUE(pos < destination_impl.size());
+                    // The layout is owned by a mutable array: writing one element does
+                    // not change its length, so it writes through the very buffers the
+                    // array exposes (unlike insert, which may reallocate).
+                    auto& mutable_destination = const_cast<destination_array_type&>(destination_impl);
+                    mutable_destination[pos] = *typed_value;
                 }
                 else
                 {

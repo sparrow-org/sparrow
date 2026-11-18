@@ -1060,8 +1060,11 @@ namespace sparrow
 
         void swap(arrow_proxy& other) noexcept;
 
-        template <const char* function_name, bool check_array_is_mutable, bool check_schema_is_mutable>
-        void throw_if_immutable() const;
+        SPARROW_API void throw_if_immutable(
+            std::string_view function_name,
+            bool check_array_is_mutable,
+            bool check_schema_is_mutable
+        ) const;
     };
 
     template <std::ranges::input_range R>
@@ -1069,7 +1072,7 @@ namespace sparrow
     void arrow_proxy::add_children(const R& arrow_array_and_schema_pointers)
     {
         static constexpr const char function_name[] = "add_children";
-        throw_if_immutable<function_name, true, true>();
+        throw_if_immutable(function_name, true, true);
         const size_t add_children_count = std::ranges::size(arrow_array_and_schema_pointers);
         const size_t original_children_count = n_children();
         const size_t new_children_count = original_children_count + add_children_count;
@@ -1113,7 +1116,7 @@ namespace sparrow
     inline size_t arrow_proxy::insert_bitmap(size_t index, const R& range)
     {
         static constexpr const char function_name[] = "insert_bitmap";
-        throw_if_immutable<function_name, true, false>();
+        throw_if_immutable(function_name, true, false);
         SPARROW_ASSERT_TRUE(m_null_bitmap.has_value())
         const auto it = m_null_bitmap->insert(
             sparrow::next(m_null_bitmap->cbegin(), index),
@@ -1181,49 +1184,6 @@ namespace sparrow
         update_children();
         update_dictionary();
         create_bitmap_view();
-    }
-
-    template <const char* function_name, bool check_array_is_mutable, bool check_schema_is_mutable>
-    void arrow_proxy::throw_if_immutable() const
-    {
-        static const std::string cannot_call = "Cannot call ";
-        if (!is_created_with_sparrow())
-        {
-            auto error_message = cannot_call + std::string(function_name)
-                                 + " on non-sparrow created ArrowArray or ArrowSchema";
-            throw arrow_proxy_exception(error_message);
-        }
-        if constexpr (check_array_is_mutable || check_schema_is_mutable)
-        {
-            if (m_array_is_immutable || m_schema_is_immutable)
-            {
-                {
-                    std::string error_message = cannot_call + std::string(function_name);
-                    if constexpr (check_array_is_mutable && !check_schema_is_mutable)
-                    {
-                        if (m_array_is_immutable)
-                        {
-                            error_message += " on an immutable ArrowArray. You may have passed a const ArrowArray* at the creation.";
-                        }
-                    }
-                    else if constexpr (check_schema_is_mutable && !check_array_is_mutable)
-                    {
-                        if (m_schema_is_immutable)
-                        {
-                            error_message += " on an immutable ArrowSchema. You may have passed a const ArrowSchema* at the creation.";
-                        }
-                    }
-                    else if constexpr (check_array_is_mutable && check_schema_is_mutable)
-                    {
-                        if (m_array_is_immutable && m_schema_is_immutable)
-                        {
-                            error_message += " on an immutable ArrowArray and ArrowSchema. You may have passed const ArrowArray* and const ArrowSchema* at the creation.";
-                        }
-                    }
-                    throw arrow_proxy_exception(error_message);
-                }
-            }
-        }
     }
 }
 

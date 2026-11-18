@@ -330,7 +330,7 @@ namespace sparrow
     void arrow_proxy::set_format(const std::string_view format)
     {
         static constexpr const char function_name[] = "set_format";
-        throw_if_immutable<function_name, false, true>();
+        throw_if_immutable(function_name, false, true);
 #if defined(__GNUC__) && !defined(__clang__)  // Bypass the bug:
                                               // https://gcc.gnu.org/bugzilla/show_bug.cgi?id=105651
 #    if __GNUC__ == 12
@@ -355,7 +355,7 @@ namespace sparrow
     void arrow_proxy::set_data_type(enum data_type data_type)
     {
         static constexpr const char function_name[] = "set_data_type";
-        throw_if_immutable<function_name, false, true>();
+        throw_if_immutable(function_name, false, true);
         set_format(data_type_to_format(data_type));
         schema_without_sanitize().format = get_schema_private_data()->format_ptr();
     }
@@ -372,7 +372,7 @@ namespace sparrow
     void arrow_proxy::set_name(std::optional<std::string_view> name)
     {
         static constexpr const char function_name[] = "set_name";
-        throw_if_immutable<function_name, false, true>();
+        throw_if_immutable(function_name, false, true);
         auto private_data = get_schema_private_data();
         private_data->name() = name;
         schema_without_sanitize().name = private_data->name_ptr();
@@ -395,7 +395,7 @@ namespace sparrow
     void arrow_proxy::set_flags(const std::unordered_set<ArrowFlag>& flags)
     {
         static constexpr const char function_name[] = "set_flags";
-        throw_if_immutable<function_name, false, true>();
+        throw_if_immutable(function_name, false, true);
         schema_without_sanitize().flags = to_ArrowFlag_value(flags);
     }
 
@@ -411,7 +411,7 @@ namespace sparrow
     {
         SPARROW_ASSERT_TRUE(std::cmp_less(length, std::numeric_limits<int64_t>::max()));
         static constexpr const char function_name[] = "set_length";
-        throw_if_immutable<function_name, false, true>();
+        throw_if_immutable(function_name, false, true);
         array_without_sanitize().length = static_cast<int64_t>(length);
         update_buffers();
     }
@@ -424,7 +424,7 @@ namespace sparrow
     void arrow_proxy::set_null_count(int64_t null_count)
     {
         static constexpr const char function_name[] = "set_null_count";
-        throw_if_immutable<function_name, true, false>();
+        throw_if_immutable(function_name, true, false);
         array_without_sanitize().null_count = null_count;
     }
 
@@ -437,7 +437,7 @@ namespace sparrow
     {
         SPARROW_ASSERT_TRUE(std::cmp_less(offset, std::numeric_limits<int64_t>::max()));
         static constexpr const char function_name[] = "set_offset";
-        throw_if_immutable<function_name, true, false>();
+        throw_if_immutable(function_name, true, false);
         array_without_sanitize().offset = static_cast<int64_t>(offset);
     }
 
@@ -450,7 +450,7 @@ namespace sparrow
     {
         SPARROW_ASSERT_TRUE(std::cmp_less(n_buffers, std::numeric_limits<int64_t>::max()));
         static constexpr const char function_name[] = "set_n_buffers";
-        throw_if_immutable<function_name, true, false>();
+        throw_if_immutable(function_name, true, false);
         array_without_sanitize().n_buffers = static_cast<int64_t>(n_buffers);
         arrow_array_private_data* private_data = get_array_private_data();
         private_data->resize_buffers(n_buffers);
@@ -465,7 +465,7 @@ namespace sparrow
     void arrow_proxy::pop_children(size_t n)
     {
         static constexpr const char function_name[] = "pop_children";
-        throw_if_immutable<function_name, true, true>();
+        throw_if_immutable(function_name, true, true);
         if (n > n_children())
         {
             throw arrow_proxy_exception("Cannot pop more children than the current number of children");
@@ -477,7 +477,7 @@ namespace sparrow
     void arrow_proxy::remove_child(size_t index)
     {
         static constexpr const char function_name[] = "remove_child";
-        throw_if_immutable<function_name, true, true>();
+        throw_if_immutable(function_name, true, true);
 
         if (get_schema_private_data()->has_child_ownership(index))
         {
@@ -505,7 +505,7 @@ namespace sparrow
     {
         assert_if_invalid_pointers(array, schema);
         static constexpr const char function_name[] = "set_child";
-        throw_if_immutable<function_name, true, true>();
+        throw_if_immutable(function_name, true, true);
         remove_child(index);
         m_children_array_immutable[index] = false;
         m_children_schema_immutable[index] = false;
@@ -523,7 +523,7 @@ namespace sparrow
     {
         assert_if_invalid_pointers(array, schema);
         static constexpr const char function_name[] = "set_child";
-        throw_if_immutable<function_name, true, true>();
+        throw_if_immutable(function_name, true, true);
         remove_child(index);
         m_children_array_immutable[index] = true;
         m_children_schema_immutable[index] = true;
@@ -541,7 +541,7 @@ namespace sparrow
     {
         assert_if_invalid_pointers(&array, &schema);
         static constexpr const char function_name[] = "set_child";
-        throw_if_immutable<function_name, true, true>();
+        throw_if_immutable(function_name, true, true);
         remove_child(index);
         m_children_array_immutable[index] = false;
         m_children_schema_immutable[index] = false;
@@ -559,7 +559,7 @@ namespace sparrow
     {
         SPARROW_ASSERT_TRUE(std::cmp_less(children_count, std::numeric_limits<int64_t>::max()));
         static constexpr const char function_name[] = "resize_children";
-        throw_if_immutable<function_name, true, true>();
+        throw_if_immutable(function_name, true, true);
         arrow_array_private_data* array_private_data = get_array_private_data();
         arrow_schema_private_data* schema_private_data = get_schema_private_data();
         // Release the remaining children if the new size is smaller than the current size
@@ -610,14 +610,14 @@ namespace sparrow
     arrow_schema_private_data* arrow_proxy::get_schema_private_data()
     {
         static constexpr const char function_name[] = "get_schema_private_data";
-        throw_if_immutable<function_name, false, true>();
+        throw_if_immutable(function_name, false, true);
         return static_cast<arrow_schema_private_data*>(schema_without_sanitize().private_data);
     }
 
     arrow_array_private_data* arrow_proxy::get_array_private_data()
     {
         static constexpr const char function_name[] = "get_array_private_data";
-        throw_if_immutable<function_name, true, false>();
+        throw_if_immutable(function_name, true, false);
         return static_cast<arrow_array_private_data*>(array_without_sanitize().private_data);
     }
 
@@ -635,7 +635,7 @@ namespace sparrow
     {
         SPARROW_ASSERT_TRUE(std::cmp_less(index, n_buffers()));
         static constexpr const char function_name[] = "set_buffer";
-        throw_if_immutable<function_name, true, false>();
+        throw_if_immutable(function_name, true, false);
         get_array_private_data()->set_buffer(index, buffer);
         update_buffers();
         if (index == bitmap_buffer_index)
@@ -648,7 +648,7 @@ namespace sparrow
     {
         SPARROW_ASSERT_TRUE(std::cmp_less(index, n_buffers()));
         static constexpr const char function_name[] = "set_buffer";
-        throw_if_immutable<function_name, true, false>();
+        throw_if_immutable(function_name, true, false);
         get_array_private_data()->set_buffer(index, std::move(buffer));
         update_buffers();
         if (index == bitmap_buffer_index)
@@ -727,7 +727,7 @@ namespace sparrow
         SPARROW_ASSERT_TRUE(array_dictionary->release != nullptr);
         SPARROW_ASSERT_TRUE(schema_dictionary->release != nullptr);
         static constexpr const char function_name[] = "set_dictionary";
-        throw_if_immutable<function_name, true, true>();
+        throw_if_immutable(function_name, true, true);
         remove_dictionary();
         array_without_sanitize().dictionary = array_dictionary;
         schema_without_sanitize().dictionary = schema_dictionary;
@@ -744,7 +744,7 @@ namespace sparrow
         SPARROW_ASSERT_TRUE(array_dictionary->release != nullptr);
         SPARROW_ASSERT_TRUE(schema_dictionary->release != nullptr);
         static constexpr const char function_name[] = "set_dictionary";
-        throw_if_immutable<function_name, true, true>();
+        throw_if_immutable(function_name, true, true);
         remove_dictionary();
         array_without_sanitize().dictionary = const_cast<ArrowArray*>(array_dictionary);
         schema_without_sanitize().dictionary = const_cast<ArrowSchema*>(schema_dictionary);
@@ -759,7 +759,7 @@ namespace sparrow
         SPARROW_ASSERT_TRUE(array_dictionary.release != nullptr);
         SPARROW_ASSERT_TRUE(schema_dictionary.release != nullptr);
         static constexpr const char function_name[] = "set_dictionary";
-        throw_if_immutable<function_name, true, true>();
+        throw_if_immutable(function_name, true, true);
         remove_dictionary();
         array_without_sanitize().dictionary = new ArrowArray(std::move(array_dictionary));
         schema_without_sanitize().dictionary = new ArrowSchema(std::move(schema_dictionary));
@@ -892,7 +892,7 @@ namespace sparrow
     void arrow_proxy::resize_bitmap(size_t new_size, bool value)
     {
         static constexpr const char function_name[] = "resize_bitmap";
-        throw_if_immutable<function_name, true, false>();
+        throw_if_immutable(function_name, true, false);
         SPARROW_ASSERT_TRUE(m_null_bitmap.has_value())
         m_null_bitmap->resize(new_size, value);
         const auto null_count = m_null_bitmap->null_count();
@@ -906,10 +906,48 @@ namespace sparrow
         update_buffers();
     }
 
+    void arrow_proxy::throw_if_immutable(
+        std::string_view function_name,
+        bool check_array_is_mutable,
+        bool check_schema_is_mutable
+    ) const
+    {
+        if (!is_created_with_sparrow())
+        {
+            throw arrow_proxy_exception(
+                "Cannot call " + std::string(function_name) + " on non-sparrow created ArrowArray or ArrowSchema"
+            );
+        }
+        if ((check_array_is_mutable || check_schema_is_mutable)
+            && (m_array_is_immutable || m_schema_is_immutable))
+        {
+            std::string error_message = "Cannot call " + std::string(function_name);
+            if (check_array_is_mutable && !check_schema_is_mutable)
+            {
+                if (m_array_is_immutable)
+                {
+                    error_message += " on an immutable ArrowArray. You may have passed a const ArrowArray* at the creation.";
+                }
+            }
+            else if (check_schema_is_mutable && !check_array_is_mutable)
+            {
+                if (m_schema_is_immutable)
+                {
+                    error_message += " on an immutable ArrowSchema. You may have passed a const ArrowSchema* at the creation.";
+                }
+            }
+            else if (m_array_is_immutable && m_schema_is_immutable)
+            {
+                error_message += " on an immutable ArrowArray and ArrowSchema. You may have passed const ArrowArray* and const ArrowSchema* at the creation.";
+            }
+            throw arrow_proxy_exception(error_message);
+        }
+    }
+
     size_t arrow_proxy::insert_bitmap(size_t index, bool value, size_t count)
     {
         static constexpr const char function_name[] = "insert_bitmap";
-        throw_if_immutable<function_name, true, false>();
+        throw_if_immutable(function_name, true, false);
         SPARROW_ASSERT_TRUE(m_null_bitmap.has_value())
         SPARROW_ASSERT_TRUE(std::cmp_less_equal(index, length()))
         if (count == 0)
@@ -932,7 +970,7 @@ namespace sparrow
     size_t arrow_proxy::erase_bitmap(size_t index, size_t count)
     {
         static constexpr const char function_name[] = "erase_bitmap";
-        throw_if_immutable<function_name, true, false>();
+        throw_if_immutable(function_name, true, false);
         SPARROW_ASSERT_TRUE(m_null_bitmap.has_value())
         SPARROW_ASSERT_TRUE(std::cmp_less(index, length()))
         const auto it_first = sparrow::next(m_null_bitmap->cbegin(), index);
@@ -952,14 +990,14 @@ namespace sparrow
     void arrow_proxy::push_back_bitmap(bool value)
     {
         static constexpr const char function_name[] = "push_back_bitmap";
-        throw_if_immutable<function_name, true, false>();
+        throw_if_immutable(function_name, true, false);
         insert_bitmap(length(), value);
     }
 
     void arrow_proxy::pop_back_bitmap()
     {
         static constexpr const char function_name[] = "pop_back_bitmap";
-        throw_if_immutable<function_name, true, false>();
+        throw_if_immutable(function_name, true, false);
         erase_bitmap(length() - 1);
     }
 
