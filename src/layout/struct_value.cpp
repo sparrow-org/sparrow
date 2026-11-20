@@ -24,6 +24,7 @@ namespace sparrow
     {
         const size_type field_count = reference.size();
         m_fields.reserve(field_count);
+        m_names.reserve(field_count);
         for (size_type i = 0; i < field_count; ++i)
         {
             m_fields.push_back(reference[i]);
