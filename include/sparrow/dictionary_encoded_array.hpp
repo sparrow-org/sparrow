@@ -1454,7 +1454,14 @@ namespace sparrow
             [](const auto& val) -> const_reference
             {
                 using inner_ref = typename arrow_traits<std::decay_t<decltype(val)>>::const_reference;
-                return const_reference{nullable<inner_ref>(inner_ref(val), false)};
+                if constexpr (std::constructible_from<inner_ref, std::decay_t<decltype(val)>>)
+                {
+                    return const_reference{nullable<inner_ref>(inner_ref(val), false)};
+                }
+                else
+                {
+                    return const_reference{nullable<inner_ref>(inner_ref{}, false)};
+                }
             },
             dummy_inner_value()
         );

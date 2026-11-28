@@ -720,7 +720,6 @@ namespace sparrow
         chrono::time_nanoseconds,
         list_value,
         struct_value,
-        struct_const_reference,
         map_value,
         decimal<std::int32_t>,
         decimal<std::int64_t>,

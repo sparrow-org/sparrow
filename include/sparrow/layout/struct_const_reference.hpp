@@ -14,6 +14,10 @@
 
 #pragma once
 
+#include <memory>
+#include <optional>
+#include <string_view>
+#include <vector>
 #include "sparrow/layout/layout_utils.hpp"
 #include "sparrow/utils/functor_index_iterator.hpp"
 #if __has_include(<format>)
@@ -27,6 +31,18 @@
 
 namespace sparrow
 {
+    namespace detail
+    {
+        /// Returns the name of a struct child, as exposed by \ref struct_const_reference::names.
+        ///
+        /// A named function rather than a lambda so that every call site passes the very same
+        /// transform type, which keeps the range type stable across branches.
+        [[nodiscard]] inline std::optional<std::string_view> struct_child_name(const cloning_ptr<array_wrapper>& child)
+        {
+            return child->get_arrow_proxy().name();
+        }
+    }
+
     /**
      * @brief Non-owning reference to one element of a \ref struct_array.
      *
@@ -76,14 +92,9 @@ namespace sparrow
 
         [[nodiscard]] auto names() const
         {
-            const auto result = (*p_children)
-                                | std::views::transform(
-                                    [](const auto& child)
-                                    {
-                                        return child->get_arrow_proxy().name();
-                                    }
-                                );
-            return result;
+            static const std::vector<child_ptr> no_children;
+            return (p_children == nullptr ? *std::addressof(no_children) : *p_children)
+                   | std::views::transform(&detail::struct_child_name);
         }
 
     private:

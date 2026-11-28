@@ -95,14 +95,7 @@ namespace sparrow
     template <>
     struct arrow_traits<struct_value>
     {
-        using value_type = struct_value;
-        using const_reference = struct_value;
-    };
 
-    template <>
-    struct arrow_traits<struct_const_reference>
-    {
-        // An array of structs stores owning records; the const reference is the view.
         using value_type = struct_value;
         using const_reference = struct_const_reference;
     };
@@ -306,10 +299,7 @@ namespace sparrow
                     all_base_types_t>,
                 std::variant>;*/
         using value_type =  // nullable_variant<nullable<null_type>, nullable<bool>, nullable<uint8_t>, ...>
-            // unique: struct_const_reference and struct_value share the same owning counterpart.
-            mpl::rename<
-                mpl::unique<mpl::transform<detail::array_value_type_t, all_base_types_t>>,
-                nullable_variant>;
+            mpl::rename<mpl::transform<detail::array_value_type_t, all_base_types_t>, nullable_variant>;
         using const_reference =  // nullable_variant<nullable<null_type>, nullable<const bool&>,
                                  // nullable<const uint8_t&>, ...>
             mpl::rename<mpl::unique<mpl::transform<detail::array_const_reference_t, all_base_types_t>>, nullable_variant>;
