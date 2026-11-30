@@ -31,6 +31,9 @@ set(SPARROW_BENCHMARK_SOURCES
     main.cpp
     bench_dynamic_bitset.cpp
     bench_fixed_width_binary_array.cpp
+    bench_index_access.cpp
+    bench_index_access_int64_double.cpp
+    bench_index_access_layouts.cpp
     bench_primitive_array.cpp
     bench_std_vector.cpp
     bench_null_count_policy.cpp
