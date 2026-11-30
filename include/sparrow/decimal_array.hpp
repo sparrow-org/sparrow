@@ -262,6 +262,17 @@ namespace sparrow
          */
         [[nodiscard]] constexpr inner_const_reference value(size_type i) const;
 
+        /**
+         * @brief Checks whether the element at the given position is valid.
+         *
+         * @param i Index of the element to check
+         * @return true if the element holds a value, false if it is null
+         *
+         * @pre i must be < size()
+         * @post Return value equals <tt>(*this)[i].has_value()</tt>
+         */
+        using base_type::has_value;
+
     private:
 
         /**

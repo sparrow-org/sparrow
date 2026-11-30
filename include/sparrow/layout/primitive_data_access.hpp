@@ -252,7 +252,6 @@ namespace sparrow
         template <trivial_copyable_type T, trivial_copyable_type T2>
         [[nodiscard]] constexpr auto primitive_data_access<T, T2>::value(size_t i) -> inner_reference
         {
-            SPARROW_ASSERT_TRUE(i < get_proxy().length());
             return data()[i];
         }
 
@@ -260,7 +259,6 @@ namespace sparrow
         [[nodiscard]] constexpr auto primitive_data_access<T, T2>::value(size_t i) const
             -> inner_const_reference
         {
-            SPARROW_ASSERT_TRUE(i < get_proxy().length());
             return data()[i];
         }
 

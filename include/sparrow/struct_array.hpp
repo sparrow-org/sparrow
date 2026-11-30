@@ -473,6 +473,8 @@ namespace sparrow
 
         SPARROW_API value_iterator erase_values(const_value_iterator pos, size_type count);
 
+    public:
+
         /**
          * @brief Gets mutable reference to struct at specified index.
          *
@@ -492,8 +494,22 @@ namespace sparrow
          *
          * @pre i must be < size()
          * @post Returns valid const reference providing access to all fields
+         * @post Does not build the nullable proxy returned by \ref operator[]
          */
         [[nodiscard]] SPARROW_API inner_const_reference value(size_type i) const;
+
+        /**
+         * @brief Checks whether the element at the given position is valid.
+         *
+         * @param i Index of the element to check
+         * @return true if the element holds a value, false if it is null
+         *
+         * @pre i must be < size()
+         * @post Return value equals <tt>(*this)[i].has_value()</tt>
+         */
+        using base_type::has_value;
+
+    protected:
 
         /**
          * @brief Creates the children array wrappers.

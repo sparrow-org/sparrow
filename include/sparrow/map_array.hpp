@@ -306,8 +306,10 @@ namespace sparrow
 
         SPARROW_API value_iterator erase_values(const_value_iterator pos, size_type count);
 
+    public:
+
         /**
-         * @brief Gets mutable reference to map at specified index.
+         * @brief Gets mutable reference to map at the given position.
          *
          * @param i Index of the map to access
          * @return Mutable reference to the map value
@@ -318,15 +320,28 @@ namespace sparrow
         [[nodiscard]] SPARROW_API inner_reference value(size_type i);
 
         /**
-         * @brief Gets const reference to map at specified index.
+         * @brief Gets const reference to map at the given position.
          *
          * @param i Index of the map to access
          * @return Const reference to the map value
          *
          * @pre i must be < size()
-         * @post Returns valid const reference that provides access to key-value pairs
+         * @post Does not build the nullable proxy returned by \ref operator[]
          */
         [[nodiscard]] SPARROW_API inner_const_reference value(size_type i) const;
+
+        /**
+         * @brief Checks whether the element at the given position is valid.
+         *
+         * @param i Index of the element to check
+         * @return true if the element holds a value, false if it is null
+         *
+         * @pre i must be < size()
+         * @post Return value equals <tt>(*this)[i].has_value()</tt>
+         */
+        using base_type::has_value;
+
+    private:
 
         /**
          * @brief Gets pointer to the offset buffer.

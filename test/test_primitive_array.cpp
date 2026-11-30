@@ -784,6 +784,41 @@ namespace sparrow
         }
         TEST_CASE_TEMPLATE_APPLY(primitive_array_id, testing_types);
 
+        TEST_CASE_TEMPLATE("scalar value access after slicing and assignment", T, std::int32_t, bool)
+        {
+            std::vector<T> values(16);
+            for (std::size_t i = 0; i < values.size(); ++i)
+            {
+                values[i] = static_cast<T>(i % 3 == 0);
+            }
+            primitive_array<T> array(values);
+            const auto& read = array;
+            for (std::size_t i = 0; i < values.size(); ++i)
+            {
+                CHECK_EQ(read.value(i), values[i]);
+            }
+            auto slice = array.slice_view(5, 13);
+            const auto& read_slice = slice;
+            for (std::size_t i = 0; i < slice.size(); ++i)
+            {
+                CHECK_EQ(read_slice.value(i), values[i + 5]);
+            }
+            slice.value(1) = T{0};
+            CHECK_EQ(read.value(6), T{0});
+            array.value(7) = T{1};
+            CHECK_EQ(read_slice.value(2), T{1});
+
+            primitive_array<T> replacement(std::vector<T>(64, T{1}));
+            array = replacement;
+            CHECK_EQ(read.value(63), T{1});
+            replacement.value(63) = T{0};
+            CHECK_EQ(read.value(63), T{1});
+            array = primitive_array<T>(std::vector<T>(32, T{0}));
+            CHECK_EQ(read.value(31), T{0});
+            array.value(31) = T{1};
+            CHECK_EQ(read.value(31), T{1});
+        }
+
         TEST_CASE_TEMPLATE_DEFINE("convenience_constructors", T, convenience_constructors_id)
         {
             using inner_value_type = T;

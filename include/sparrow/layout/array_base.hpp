@@ -236,6 +236,18 @@ namespace sparrow
         [[nodiscard]] constexpr const_reference operator[](size_type i) const;
 
         /**
+         * @brief Checks whether the element at the given position is valid.
+         *
+         * @param i Index of the element to check
+         * @return true if the element holds a value, false if it is null
+         *
+         * @pre i must be < size()
+         * @post Return value equals <tt>(*this)[i].has_value()</tt>
+         * @post Does not build the nullable proxy returned by \ref operator[]
+         */
+        [[nodiscard]] constexpr bool has_value(size_type i) const;
+
+        /**
          * @brief Gets reference to the first element.
          *
          * @return Const reference to the first element
@@ -463,20 +475,6 @@ namespace sparrow
         [[nodiscard]] constexpr const arrow_proxy& get_arrow_proxy() const noexcept;
 
         /**
-         * @brief Checks if element at index i has a valid value.
-         *
-         * @param i Index of element to check
-         * @return Reference to validity flag for element i
-         *
-         * @pre i must be < size()
-         * @post Returns reference to validity bit for element i
-         * @post true indicates valid element, false indicates null
-         *
-         * @note Internal assertion: SPARROW_ASSERT_TRUE(i < size())
-         */
-        constexpr bitmap_const_reference has_value(size_type i) const;
-
-        /**
          * @brief Gets bitmap iterator to the beginning.
          *
          * @return Iterator to first validity bit
@@ -684,10 +682,19 @@ namespace sparrow
     }
 
     template <class D>
-    constexpr auto array_crtp_base<D>::has_value(size_type i) const -> bitmap_const_reference
+    constexpr auto array_crtp_base<D>::has_value(size_type i) const -> bool
     {
-        SPARROW_ASSERT_TRUE(i < size());
-        return *sparrow::next(bitmap_begin(), i);
+        // Decode directly: operator[] already checks bounds, and scalar sweeps
+        // require i < size(). Avoid rebuilding bitmap iterators for each bit.
+        const std::optional<const_bitmap_type>& bits = get_arrow_proxy().const_bitmap();
+        // No view, or a view over a null buffer, means "no validity information":
+        // that is a non-nullable array, so every element is valid.
+        if (!bits.has_value() || bits->data() == nullptr)
+        {
+            return true;
+        }
+        const size_type pos = bits->offset() + i;
+        return (bits->data()[pos / 8] >> (pos % 8)) & std::uint8_t{1};
     }
 
     template <class D>

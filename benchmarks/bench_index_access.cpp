@@ -46,6 +46,78 @@ namespace sparrow::benchmark
         state.SetItemsProcessed(static_cast<int64_t>(state.iterations() * n));
     }
 
+    static primitive_array<std::int32_t> make_checked_array(std::size_t n, std::uint32_t null_percent)
+    {
+        std::vector<std::int32_t> values(n);
+        std::vector<bool> valid(n);
+        std::uint32_t random = 42;
+        for (std::size_t i = 0; i < n; ++i)
+        {
+            random = random * 1664525U + 1013904223U;
+            values[i] = static_cast<std::int32_t>((random >> 16) % 2049U) - 1024;
+            valid[i] = random % 100U >= null_percent;
+        }
+        return primitive_array<std::int32_t>(values, valid);
+    }
+
+    // Times sum_of(array) over a pseudo-random int32 array; range(1) is the null percentage.
+    template <class Array = primitive_array<std::int32_t>, class SumOf>
+    static void run_checked(::benchmark::State& state, SumOf sum_of)
+    {
+        const auto n = static_cast<std::size_t>(state.range(0));
+        const Array array(make_checked_array(n, static_cast<std::uint32_t>(state.range(1))));
+        for (auto _ : state)
+        {
+            ::benchmark::DoNotOptimize(sum_of(array));
+        }
+        state.SetItemsProcessed(static_cast<int64_t>(state.iterations() * n));
+    }
+
+    static void BM_CheckedAccess_Primitive(::benchmark::State& state)
+    {
+        run_checked(
+            state,
+            [](const auto& array)
+            {
+                std::int64_t sum = 0;
+                for (std::size_t i = 0; i < array.size(); ++i)
+                {
+                    sum += array.has_value(i) ? array.value(i) : 0;
+                }
+                return sum;
+            }
+        );
+    }
+
+    static void BM_CheckedAccess_ValueView(::benchmark::State& state)
+    {
+        run_checked(
+            state,
+            [](const auto& array)
+            {
+                const auto values = array.values().begin();
+                std::int64_t sum = 0;
+                for (std::size_t i = 0; i < array.size(); ++i)
+                {
+                    sum += array.has_value(i) ? values[static_cast<std::ptrdiff_t>(i)] : 0;
+                }
+                return sum;
+            }
+        );
+    }
+
+    static void checked_args(::benchmark::Benchmark* b)
+    {
+        for (const std::int64_t nulls : {0, 10, 50, 100})
+        {
+            b->Args({32768, nulls});
+        }
+        b->Unit(::benchmark::kNanosecond);
+    }
+
+    BENCHMARK(BM_CheckedAccess_Primitive)->Apply(checked_args);
+    BENCHMARK(BM_CheckedAccess_ValueView)->Apply(checked_args);
+
     REGISTER_INDEX_ACCESS(std::int32_t)
 
     BENCHMARK(BM_IndexAccess_TypeErased)
