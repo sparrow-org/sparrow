@@ -95,8 +95,9 @@ namespace sparrow
     template <>
     struct arrow_traits<struct_value>
     {
+
         using value_type = struct_value;
-        using const_reference = struct_value;
+        using const_reference = struct_const_reference;
     };
 
     template <>
@@ -259,6 +260,14 @@ namespace sparrow
         struct materialized<sequence_view<T, Extent>>
         {
             using type = std::vector<std::remove_const_t<T>>;
+        };
+
+        // A struct array stores owning records, so the owning counterpart of the view it
+        // exposes by reference is struct_value.
+        template <>
+        struct materialized<struct_const_reference>
+        {
+            using type = struct_value;
         };
     }
 

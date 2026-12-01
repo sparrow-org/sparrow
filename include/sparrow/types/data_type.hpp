@@ -676,6 +676,7 @@ namespace sparrow
 
     class list_value;
     class struct_value;
+    class struct_const_reference;
     class map_value;
 
     /// C++ types value representation types matching Arrow types.
