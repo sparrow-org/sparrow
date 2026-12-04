@@ -6,6 +6,7 @@
 [![GHA Docs](https://github.com/sparrow-org/sparrow/actions/workflows/deploy-pages.yaml/badge.svg)](https://github.com/sparrow-org/sparrow/actions/workflows/deploy-pages.yaml)
 [![Codecov](https://codecov.io/gh/sparrow-org/sparrow/graph/badge.svg)](https://app.codecov.io/gh/sparrow-org/sparrow)
 [![Integration tests](https://github.com/sparrow-org/sparrow/actions/workflows/integration_tests.yaml/badge.svg?branch=main)](https://github.com/sparrow-org/sparrow/actions/workflows/integration_tests.yaml)
+[![CodSpeed](https://img.shields.io/endpoint?url=https://codspeed.io/badge.json)](https://app.codspeed.io/sparrow-org/sparrow?utm_source=badge)
 
 C++20 idiomatic APIs for the Apache Arrow Columnar Format
 

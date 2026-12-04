@@ -34,6 +34,7 @@ set(SPARROW_BENCHMARK_SOURCES
     bench_primitive_array.cpp
     bench_std_vector.cpp
     bench_null_count_policy.cpp
+    bench_layouts.cpp
 )
 
 add_executable(sparrow_benchmarks ${SPARROW_BENCHMARK_SOURCES})
