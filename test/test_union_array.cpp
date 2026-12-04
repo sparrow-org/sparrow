@@ -1035,7 +1035,7 @@ namespace sparrow
                 saved = make_nullable(float32_t(0), false);
                 CHECK_FALSE(saved.has_value());
                 CHECK_FALSE(uarr[0].has_value());
-                saved = saved;
+                saved = moved;  // Both proxies refer to the same element.
                 CHECK_FALSE(saved.has_value());
             }
 
