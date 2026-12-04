@@ -126,17 +126,22 @@ namespace sparrow
 
     namespace
     {
+        // Returns the index of the first element of ar in [index_begin, index_end) equal to key, or
+        // index_end. Keys that cannot be compared with the elements never match, and neither do
+        // variant-valued key arrays (rejected by the map_array constructor): no loop is instantiated
+        // for them.
         template <class K, class A>
-        std::size_t
-        find_index_impl(const K& key, const A& ar, std::size_t index_begin, std::size_t index_end, const std::false_type&)
+        std::size_t find_index_impl(const K& key, const A& ar, std::size_t index_begin, std::size_t index_end)
         {
-            for (std::size_t i = index_begin; i != index_end; ++i)
+            using U = std::decay_t<decltype(ar[index_begin])>;
+            if constexpr (
+                !mpl::is_type_instance_of_v<typename A::value_type, nullable_variant>
+                && mpl::weakly_equality_comparable_with<K, U>
+            )
             {
-                const auto& val = ar[i];
-                using U = std::decay_t<decltype(val)>;
-                if constexpr (mpl::weakly_equality_comparable_with<K, U>)
+                for (std::size_t i = index_begin; i != index_end; ++i)
                 {
-                    if (val == key)
+                    if (ar[i] == key)
                     {
                         return i;
                     }
@@ -144,67 +149,31 @@ namespace sparrow
             }
             return index_end;
         }
-
-        template <class K, class A>
-        std::size_t
-        find_index_impl(const K& key, const A& ar, std::size_t index_begin, std::size_t index_end, const std::true_type&)
-        {
-            // The initial implementation below has been removed on purpose
-            // It increases the size of the library by a factor 3.5 because
-            // of all the possible combinations of the variants. Besides, it
-            // does not really make sense to use variant values for the keys.
-            // We ensure this by throwing in the constructor of map_array.
-            // Even if this function is not supposed to be called at runtime,
-            // we need to implement it so that the compiler does not complain
-            // when building all the branches of find_index.
-            //
-            // Initial implementation:
-            // for (std::size_t i = index_begin; i != index_end; ++i)
-            // {
-            //    bool res = std::visit([&key]<class T>(const T& val) {
-            //        if constexpr (mpl::weakly_equality_comparable_with<T, K>)
-            //        {
-            //            return val == key;
-            //        }
-            //        return false;
-            //    }, ar[i]);
-            //    if (res)
-            //    {
-            //        return i;
-            //    }
-            // }
-
-            // Returns index_end, meaning the key is never found.
-            return index_end;
-        }
     }
 
     auto map_value::find_index(const key_type& key) const noexcept -> size_type
     {
-#if SPARROW_GCC_11_2_WORKAROUND
-        using variant_type = std::decay_t<decltype(key)>;
-        using base_variant_type = variant_type::base_type;
-#endif
-        return std::visit(
-            [this](const auto& k)
+        using key_variant_type = key_type::base_type;
+        const auto& key_variant = static_cast<const key_variant_type&>(key);
+        // One visit of the keys array, then the active key alternative is selected by index: a
+        // nested std::visit would instantiate a dispatch for every (key type, array type) pair.
+        return visit(
+            [&key_variant, this]<class Ar>(const Ar& ar) -> size_type
             {
-                return visit(
-                    [&k, this]<class Ar>(const Ar& ar)
-                    {
-                        using dispatch_tag = mpl::is_type_instance_of<typename Ar::value_type, nullable_variant>;
-                        return find_index_impl(k, ar, m_index_begin, m_index_end, dispatch_tag());
-                    },
-                    *p_flat_keys
-                );
-#if SPARROW_GCC_11_2_WORKAROUND
+                return [&]<std::size_t... I>(std::index_sequence<I...>) -> size_type
+                {
+                    size_type result = m_index_end;
+                    static_cast<void>(
+                        ((key_variant.index() == I
+                          && ((result = find_index_impl(std::get<I>(key_variant), ar, m_index_begin, m_index_end)),
+                              true))
+                         || ...)
+                    );
+                    return result;
+                }(std::make_index_sequence<std::variant_size_v<key_variant_type>>{});
             },
-            static_cast<const base_variant_type&>(key)
+            *p_flat_keys
         );
-#else
-            },
-            key
-        );
-#endif
     }
 }
 

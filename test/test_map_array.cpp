@@ -331,6 +331,21 @@ namespace sparrow
                 CHECK(m.contains(std::string("Superman")));
                 CHECK(!m.contains(std::string("Joker")));
             }
+
+            SUBCASE("lookup with a key of another integer type")
+            {
+                map_array int_keys_arr(
+                    array(primitive_array<std::int64_t>(std::vector<std::int64_t>{1, 2, 3})),
+                    array(primitive_array<std::int32_t>(std::vector<std::int32_t>{10, 20, 30})),
+                    map_array::offset_from_sizes(std::vector<std::size_t>{3})
+                );
+                const auto int_map = int_keys_arr[0].value();
+                const array_traits::value_type key = nullable<std::int32_t>(2);
+                const array_traits::value_type missing_key = nullable<std::int32_t>(4);
+                CHECK(int_map.contains(key));
+                CHECK_EQ(int_map.find(key), int_map.begin() + 1);
+                CHECK_FALSE(int_map.contains(missing_key));
+            }
         }
 
 #if defined(__cpp_lib_format)
