@@ -450,14 +450,16 @@ namespace sparrow
         /**
          * @brief Replaces the element at \p index with \p value.
          *
-         * In-place element assignment through \ref union_reference forwards to this method. The
-         * value is materialized into the child matching its type, creating a new child when needed.
+         * Element assignment through \ref union_reference forwards to this method. The union's
+         * buffers and children are rebuilt, creating a new child when needed; this is not a
+         * buffer-in-place write. Borrowed child values and iterators are invalidated on success.
          *
          * @param index Index of the element to replace
          * @param value The value to store
          *
          * @pre \p index must be < size()
          * @throws std::logic_error if the array has a non-zero Arrow offset
+         * @throws arrow_proxy_exception if the array does not own its Arrow structures
          */
         void set_value(size_type index, const array_traits::value_type& value);
 
@@ -806,7 +808,8 @@ namespace sparrow
      * Reads expose the value stored in the child array selected by the element's type ID; assigning
      * replaces the element, creating a child array when the value's type is new.
      *
-     * References are invalidated by structural mutations of the array (`insert`, `erase`, ...).
+     * The proxy tracks an array position; borrowed child values and iterators are invalidated
+     * by rebuilds. Reads through the proxy resolve the current child and type ID.
      *
      * @tparam DERIVED The concrete union array type.
      */
@@ -826,6 +829,9 @@ namespace sparrow
             , m_index(index)
         {
         }
+
+        union_reference(const union_reference&) = default;
+        union_reference(union_reference&&) noexcept = default;
 
         /**
          * @brief Replaces the referenced element with \p value.
@@ -869,7 +875,7 @@ namespace sparrow
             return operator=(static_cast<const self_type&>(rhs));
         }
 
-        /// Materializes the referenced element.
+        /// Returns a borrowed reference to the current child value, not an owning copy.
         operator const_reference() const
         {
             return materialize();
@@ -2119,6 +2125,13 @@ namespace sparrow
                     old_children
                 );
             }
+            if (child_index < old_child_count)
+            {
+                const auto& original_proxy = old_children[child_index]->get_arrow_proxy();
+                auto& child_proxy = detail::array_access::get_arrow_proxy(child);
+                child_proxy.set_name(original_proxy.name());
+                child_proxy.set_metadata(original_proxy.metadata());
+            }
             new_children.push_back(std::move(child));
         }
         return new_children;
@@ -2165,11 +2178,14 @@ namespace sparrow
         size_type return_index
     ) -> iterator
     {
+        // Build every allocating cache before replacing live state.
+        auto children = make_children(replacement);
+        const auto type_id_map = make_type_id_map(child_type_ids);
         m_proxy = std::move(replacement);
         p_type_ids = reinterpret_cast<std::uint8_t*>(m_proxy.buffers()[0].data());
-        m_children = make_children(m_proxy);
+        m_children = std::move(children);
         m_child_type_ids = std::move(child_type_ids);
-        m_type_id_map = make_type_id_map(m_child_type_ids);
+        m_type_id_map = type_id_map;
         if constexpr (is_dense_union_array_v<DERIVED>)
         {
             this->derived_cast().p_offsets = reinterpret_cast<std::int32_t*>(m_proxy.buffers()[1].data());
@@ -2184,6 +2200,11 @@ namespace sparrow
         size_type return_index
     ) -> iterator
     {
+        if (!m_proxy.owns_array() || !m_proxy.owns_schema() || !m_proxy.is_created_with_sparrow())
+        {
+            throw arrow_proxy_exception("union_array: cannot rebuild borrowed Arrow structures");
+        }
+
         const auto old_child_count = m_children.size();
 
         std::vector<std::uint8_t> child_type_ids;
@@ -2500,6 +2521,20 @@ namespace sparrow
 }
 
 #if defined(__cpp_lib_format)
+
+template <class DERIVED>
+struct std::formatter<sparrow::union_reference<DERIVED>>
+    : std::formatter<sparrow::array_traits::const_reference>
+{
+    auto format(const sparrow::union_reference<DERIVED>& reference, std::format_context& ctx) const
+        -> decltype(ctx.out())
+    {
+        return std::formatter<sparrow::array_traits::const_reference>::format(
+            static_cast<sparrow::array_traits::const_reference>(reference),
+            ctx
+        );
+    }
+};
 
 /**
  * @brief std::format formatter specialization for union arrays.
