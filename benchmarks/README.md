@@ -120,6 +120,30 @@ make run_benchmarks_bool              # Test bool primitives only
 make benchmarks_help                  # Show all available targets
 ```
 
+## Continuous benchmarking with CodSpeed
+
+The [CodSpeed workflow](../.github/workflows/codspeed.yml) runs these benchmarks on every pull request
+and on `main`, and reports performance changes on the pull request. It runs them in two modes:
+
+- `simulation`: CPU simulation, deterministic and nearly free of noise.
+- `walltime`: real time, on a dedicated CodSpeed macro runner.
+
+Configuring with `-DCODSPEED_MODE=<simulation|walltime|memory>` builds the benchmarks against
+[CodSpeed's Google Benchmark](https://github.com/CodSpeedHQ/codspeed-cpp) instead of the upstream library.
+Without this option, the build is unchanged.
+
+To run the benchmarks with CodSpeed locally (requires the [CodSpeed CLI](https://codspeed.io/docs/cli)):
+
+```bash
+cmake -G Ninja -Bbuild -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_BENCHMARKS=ON \
+      -DFETCH_DEPENDENCIES_WITH_CMAKE=MISSING -DCODSPEED_MODE=simulation
+cmake --build build --target sparrow_benchmarks
+codspeed run -m simulation -- "./build/benchmarks/sparrow_benchmarks --benchmark_filter='-DynamicBitset_(PushBack|Insert|Erase|Resize).*\[1000000'"
+```
+
+The filter skips the `dynamic_bitset` push_back/insert/erase/resize benchmarks on 1M elements, which take
+several minutes each in CPU simulation.
+
 ## Benchmark Parameters
 
 Most benchmarks test various array sizes ranging from 100 to 100,000 elements with a multiplier of 10 (100, 1000, 10000, 100000).
