@@ -399,14 +399,6 @@ namespace sparrow
         schema_without_sanitize().flags = to_ArrowFlag_value(flags);
     }
 
-    [[nodiscard]] size_t arrow_proxy::length() const
-    {
-        const ArrowArray& array = array_without_sanitize();
-        SPARROW_ASSERT_TRUE(array.length >= 0);
-        SPARROW_ASSERT_TRUE(std::cmp_less(array.length, std::numeric_limits<size_t>::max()));
-        return static_cast<size_t>(array.length);
-    }
-
     void arrow_proxy::set_length(size_t length)
     {
         SPARROW_ASSERT_TRUE(std::cmp_less(length, std::numeric_limits<int64_t>::max()));
@@ -416,21 +408,11 @@ namespace sparrow
         update_buffers();
     }
 
-    [[nodiscard]] int64_t arrow_proxy::null_count() const
-    {
-        return array_without_sanitize().null_count;
-    }
-
     void arrow_proxy::set_null_count(int64_t null_count)
     {
         static constexpr const char function_name[] = "set_null_count";
         throw_if_immutable(function_name, true, false);
         array_without_sanitize().null_count = null_count;
-    }
-
-    [[nodiscard]] size_t arrow_proxy::offset() const
-    {
-        return static_cast<size_t>(array_without_sanitize().offset);
     }
 
     void arrow_proxy::set_offset(size_t offset)
@@ -619,16 +601,6 @@ namespace sparrow
         static constexpr const char function_name[] = "get_array_private_data";
         throw_if_immutable(function_name, true, false);
         return static_cast<arrow_array_private_data*>(array_without_sanitize().private_data);
-    }
-
-    [[nodiscard]] const std::vector<sparrow::buffer_view<uint8_t>>& arrow_proxy::buffers() const
-    {
-        return m_buffers;
-    }
-
-    [[nodiscard]] std::vector<sparrow::buffer_view<uint8_t>>& arrow_proxy::buffers()
-    {
-        return m_buffers;
     }
 
     void arrow_proxy::set_buffer(size_t index, const buffer_view<uint8_t>& buffer)
@@ -1113,11 +1085,6 @@ namespace sparrow
         return get_value_reference_of_variant<ArrowArray>(m_array);
     }
 
-    const ArrowArray& arrow_proxy::array_without_sanitize() const
-    {
-        return get_value_reference_of_variant<const ArrowArray>(m_array);
-    }
-
     ArrowSchema& arrow_proxy::schema_without_sanitize()
     {
         if (m_schema_is_immutable)
@@ -1142,16 +1109,6 @@ namespace sparrow
     bool arrow_proxy::is_schema_const() const
     {
         return m_schema_is_immutable;
-    }
-
-    [[nodiscard]] std::optional<arrow_proxy::bitmap_type>& arrow_proxy::bitmap()
-    {
-        return m_null_bitmap;
-    }
-
-    [[nodiscard]] const std::optional<arrow_proxy::const_bitmap_type>& arrow_proxy::const_bitmap() const
-    {
-        return m_const_bitmap;
     }
 
     void arrow_proxy::create_bitmap_view(std::optional<size_t> null_count)

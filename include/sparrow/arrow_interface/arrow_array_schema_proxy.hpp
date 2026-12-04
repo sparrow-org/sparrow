@@ -16,11 +16,16 @@
 
 #include <cstdint>
 #include <iterator>
+#include <limits>
 #include <optional>
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <unordered_set>
+#include <utility>
+#include <variant>
+#include <vector>
 
 #include "sparrow/arrow_interface/arrow_array/private_data.hpp"
 #include "sparrow/arrow_interface/arrow_array_schema_info_utils.hpp"
@@ -394,7 +399,13 @@ namespace sparrow
          * @post Returns non-negative value
          * @post Value is consistent with buffer sizes
          */
-        [[nodiscard]] SPARROW_API size_t length() const;
+        [[nodiscard]] size_t length() const
+        {
+            const ArrowArray& array = array_without_sanitize();
+            SPARROW_ASSERT_TRUE(array.length >= 0);
+            SPARROW_ASSERT_TRUE(std::cmp_less(array.length, std::numeric_limits<size_t>::max()));
+            return static_cast<size_t>(array.length);
+        }
 
         /**
          * @brief Sets the number of elements in the array.
@@ -421,7 +432,10 @@ namespace sparrow
          * @post Returns value consistent with validity bitmap
          * @post -1 indicates null count should be computed
          */
-        [[nodiscard]] SPARROW_API int64_t null_count() const;
+        [[nodiscard]] int64_t null_count() const
+        {
+            return array_without_sanitize().null_count;
+        }
 
         /**
          * @brief Sets the number of null values in the array.
@@ -448,7 +462,10 @@ namespace sparrow
          * @post Returns non-negative value
          * @post Offset is used for array slicing operations
          */
-        [[nodiscard]] SPARROW_API size_t offset() const;
+        [[nodiscard]] size_t offset() const
+        {
+            return static_cast<size_t>(array_without_sanitize().offset);
+        }
 
         /**
          * @brief Sets the starting offset within the buffers.
@@ -509,7 +526,10 @@ namespace sparrow
          * @post Number of buffers matches n_buffers()
          * @post Buffer sizes are consistent with array length and offset
          */
-        [[nodiscard]] SPARROW_API const std::vector<sparrow::buffer_view<uint8_t>>& buffers() const;
+        [[nodiscard]] const std::vector<sparrow::buffer_view<uint8_t>>& buffers() const
+        {
+            return m_buffers;
+        }
 
         /**
          * @brief Gets mutable reference to the buffer views.
@@ -520,7 +540,10 @@ namespace sparrow
          * @post Changes to buffers may require calling update_buffers()
          * @post Buffer modifications should maintain data type consistency
          */
-        [[nodiscard]] SPARROW_API std::vector<sparrow::buffer_view<uint8_t>>& buffers();
+        [[nodiscard]] std::vector<sparrow::buffer_view<uint8_t>>& buffers()
+        {
+            return m_buffers;
+        }
 
         /**
          * @brief Sets a specific buffer at the given index.
@@ -993,9 +1016,15 @@ namespace sparrow
          */
         [[nodiscard]] SPARROW_API bool is_schema_const() const;
 
-        [[nodiscard]] SPARROW_API std::optional<bitmap_type>& bitmap();
+        [[nodiscard]] std::optional<bitmap_type>& bitmap()
+        {
+            return m_null_bitmap;
+        }
 
-        [[nodiscard]] SPARROW_API const std::optional<const_bitmap_type>& const_bitmap() const;
+        [[nodiscard]] const std::optional<const_bitmap_type>& const_bitmap() const
+        {
+            return m_const_bitmap;
+        }
 
     private:
 
@@ -1047,7 +1076,23 @@ namespace sparrow
         [[nodiscard]] size_t get_null_count() const;
 
         [[nodiscard]] ArrowArray& array_without_sanitize();
-        [[nodiscard]] const ArrowArray& array_without_sanitize() const;
+        [[nodiscard]] const ArrowArray& array_without_sanitize() const noexcept
+        {
+            return std::visit(
+                [](const auto& array) -> const ArrowArray&
+                {
+                    if constexpr (std::is_pointer_v<std::remove_cvref_t<decltype(array)>>)
+                    {
+                        return *array;
+                    }
+                    else
+                    {
+                        return array;
+                    }
+                },
+                m_array
+            );
+        }
 
         [[nodiscard]] ArrowSchema& schema_without_sanitize();
         [[nodiscard]] const ArrowSchema& schema_without_sanitize() const;
