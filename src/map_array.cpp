@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -114,7 +115,7 @@ namespace sparrow
 
     auto map_array::value(size_type i) -> inner_reference
     {
-        return static_cast<const map_array*>(this)->value(i);
+        return map_reference{this, i};
     }
 
     auto map_array::value(size_type i) const -> inner_const_reference
@@ -190,54 +191,105 @@ namespace sparrow
         offset_buffer_type&& list_offsets
     )
     {
+        auto& proxy = get_arrow_proxy();
+        if (!proxy.owns_array() || !proxy.owns_schema() || !proxy.is_created_with_sparrow())
+        {
+            throw arrow_proxy_exception("map_array: cannot replace entries of a borrowed Arrow array");
+        }
+
+        const auto entry_count = flat_keys.size();
         array keys_array = array_empty_like(make_array_view(*raw_keys_array()));
         array items_array = array_empty_like(make_array_view(*raw_items_array()));
-        append_values(keys_array, std::move(flat_keys));
-        append_values(items_array, std::move(flat_items));
+        for (const auto& key : flat_keys)
+        {
+            insert_element(keys_array, keys_array.size(), key);
+        }
+        for (const auto& item : flat_items)
+        {
+            insert_element(items_array, items_array.size(), item);
+        }
+        auto& keys_proxy = detail::array_access::get_arrow_proxy(keys_array);
+        auto& items_proxy = detail::array_access::get_arrow_proxy(items_array);
+        keys_proxy.set_name(raw_keys_array()->get_arrow_proxy().name());
+        keys_proxy.set_metadata(raw_keys_array()->get_arrow_proxy().metadata());
+        items_proxy.set_name(raw_items_array()->get_arrow_proxy().name());
+        items_proxy.set_metadata(raw_items_array()->get_arrow_proxy().metadata());
 
         if (!check_keys_sorted(keys_array, list_offsets))
         {
-            throw std::invalid_argument("Map keys must be strictly increasing");
+            throw std::invalid_argument("map_array: map keys must be strictly increasing");
         }
 
-        auto& entries = unwrap_array<struct_array>(*p_entries_array);
-        auto& entries_proxy = detail::array_access::get_arrow_proxy(entries);
-        entries_proxy.set_length(flat_keys.size());
+        // ponytail: stage a whole-map copy for strong exception safety; stage just the changed
+        // buffers if rebuild throughput becomes important.
+        map_array replacement(*this);
+        struct_array entries(arrow_proxy(proxy.children()[0]));
+        detail::array_access::get_arrow_proxy(entries).set_length(entry_count);
         entries.set_child(std::move(keys_array), 0);
         entries.set_child(std::move(items_array), 1);
+        auto [entries_array, entries_schema] = extract_arrow_structures(std::move(entries));
+        replacement.get_arrow_proxy().set_child(0, std::move(entries_array), std::move(entries_schema));
+        replacement.p_entries_array = replacement.make_entries_array();
+        replacement.get_arrow_proxy().set_buffer(OFFSET_BUFFER_INDEX, std::move(list_offsets).extract_storage());
+        static_assert(noexcept(*this = std::move(replacement)));
 
-        get_arrow_proxy().set_buffer(OFFSET_BUFFER_INDEX, std::move(list_offsets).extract_storage());
-
-        auto flags = get_arrow_proxy().flags();
-        flags.insert(ArrowFlag::MAP_KEYS_SORTED);
-        get_arrow_proxy().set_flags(flags);
-        m_keys_sorted = true;
+        // nullable references and bitmap iterators can already be live when a rebuild starts.
+        // Keep their bitmap storage alive across the commit, and restore it if refreshing the
+        // staged proxy fails before the noexcept move.
+        const auto bitmap_size = proxy.bitmap()->size();
+        auto& bitmap = proxy.get_array_private_data()->buffers()[0];
+        auto& staged_proxy = replacement.get_arrow_proxy();
+        auto* staged_data = staged_proxy.get_array_private_data();
+        staged_data->set_buffer(0, std::move(bitmap));
+        try
+        {
+            staged_proxy.slice_inplace(0, bitmap_size);
+        }
+        catch (...)
+        {
+            bitmap = std::move(staged_data->buffers()[0]);
+            throw;
+        }
+        *this = std::move(replacement);
     }
 
     namespace
     {
         using dynamic_value = array::value_type;
 
-        struct mutation_snapshot
+        struct flat_entries
         {
             std::vector<dynamic_value> keys;
             std::vector<dynamic_value> items;
         };
 
-        mutation_snapshot snapshot_for_mutation(
-            const map_array& map,
-            bool keys_sorted,
-            const char* operation
-        )
+        flat_entries make_flat_entries(const map_value& value)
+        {
+            flat_entries out;
+            out.keys.reserve(value.size());
+            out.items.reserve(value.size());
+            for (const auto& entry : value)
+            {
+                out.keys.push_back(entry.first);
+                out.items.push_back(entry.second);
+            }
+            return out;
+        }
+
+        flat_entries snapshot_for_mutation(const map_array& map, bool keys_sorted, const char* operation)
         {
             const auto& proxy = detail::array_access::get_arrow_proxy(map);
             if (proxy.offset() != 0)
             {
-                throw std::logic_error(operation);
+                throw std::logic_error(
+                    std::string(operation) + " does not support sliced arrays (non-zero offset)"
+                );
             }
             if (!keys_sorted)
             {
-                throw std::invalid_argument("Cannot mutate a map_array with unsorted keys");
+                throw std::invalid_argument(
+                    std::string(operation) + ": cannot mutate a map_array with unsorted keys"
+                );
             }
 
             return {
@@ -396,21 +448,9 @@ namespace sparrow
         {
             return std::next(value_begin(), static_cast<std::ptrdiff_t>(index));
         }
-        auto [old_keys, old_items] = snapshot_for_mutation(
-            *this,
-            m_keys_sorted,
-            "map_array::insert_value does not support sliced arrays"
-        );
+        auto [old_keys, old_items] = snapshot_for_mutation(*this, m_keys_sorted, "map_array::insert_value");
 
-        std::vector<dynamic_value> inserted_keys;
-        inserted_keys.reserve(value.size());
-        std::vector<dynamic_value> inserted_items;
-        inserted_items.reserve(value.size());
-        for (const auto& entry : value)
-        {
-            inserted_keys.push_back(entry.first);
-            inserted_items.push_back(entry.second);
-        }
+        auto [inserted_keys, inserted_items] = make_flat_entries(value);
 
         const size_type old_size = size();
         const auto old_offsets = make_list_offsets();
@@ -438,6 +478,39 @@ namespace sparrow
             std::move(rebuilt.offsets)
         );
         return std::next(value_begin(), static_cast<std::ptrdiff_t>(index));
+    }
+
+    void map_array::set_value(size_type index, const map_value& value)
+    {
+        SPARROW_ASSERT_TRUE(index < size());
+        auto [old_keys, old_items] = snapshot_for_mutation(*this, m_keys_sorted, "map_array::set_value");
+
+        // Own the source entries before rebuilding, as `value` may be a view into this very array.
+        auto [replaced_keys, replaced_items] = make_flat_entries(value);
+
+        const size_type old_size = size();
+        std::vector<std::size_t> old_rows;
+        old_rows.reserve(old_size - 1);
+        for (size_type row = 0; row < old_size; ++row)
+        {
+            if (row != index)
+            {
+                old_rows.push_back(row);
+            }
+        }
+
+        auto rebuilt = rebuild_flat_entries(
+            std::move(old_keys),
+            std::move(old_items),
+            make_list_offsets(),
+            old_rows,
+            index,
+            1,
+            std::move(replaced_keys),
+            std::move(replaced_items),
+            value.size()
+        );
+        replace_contents(std::move(rebuilt.keys), std::move(rebuilt.items), std::move(rebuilt.offsets));
     }
 
     map_array::value_iterator map_array::erase_values(const_value_iterator pos, size_type count)
