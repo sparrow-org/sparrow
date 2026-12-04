@@ -909,3 +909,17 @@ namespace sparrow
         }
     }
 }
+
+#if defined(__cpp_lib_format)
+
+template <>
+struct std::formatter<sparrow::map_reference> : std::formatter<sparrow::map_value>
+{
+    auto format(const sparrow::map_reference& reference, std::format_context& ctx) const
+        -> decltype(ctx.out())
+    {
+        return std::formatter<sparrow::map_value>::format(static_cast<sparrow::map_value>(reference), ctx);
+    }
+};
+
+#endif

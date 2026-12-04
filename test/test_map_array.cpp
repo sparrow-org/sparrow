@@ -536,6 +536,19 @@ namespace sparrow
             constexpr std::string_view
                 expected = "Map [name=nullptr | size=4] <<Dark Knight: 10, >, <Dark Knight: 8, Meet the Parents: null, Superman: 5, >, null, <Meet the Parents: 10, Superman: 0, >>";
             CHECK_EQ(formatted, expected);
+
+            const auto element = arr[0];
+            CHECK_EQ(std::format("{}", element.value()), "<Dark Knight: 10, >");
+            CHECK_EQ(std::format("{}", element), "<Dark Knight: 10, >");
+            CHECK_EQ(std::format("{}", arr[2]), "null");
+            const array erased(&arr);
+            CHECK_EQ(std::format("{}", erased), expected);
+
+            arr[0] = arr[1];
+            CHECK_EQ(
+                std::format("{}", element.value()),
+                "<Dark Knight: 8, Meet the Parents: null, Superman: 5, >"
+            );
         }
 #endif
     }
