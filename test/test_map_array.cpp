@@ -315,6 +315,101 @@ namespace sparrow
                 CHECK_THROWS_AS(unsorted.set_value(0, map_value{}), std::invalid_argument);
                 CHECK_THROWS_AS(unsorted[0] = unsorted[1], std::invalid_argument);
             }
+
+            SUBCASE("saved proxies read the current offsets after replacement")
+            {
+                map_array arr = test::make_map_array();
+                auto first = arr[0].value();
+                auto last = arr[3].value();
+                arr[0] = arr[1];
+                CHECK_EQ(first.size(), 3);
+                CHECK(first.contains(make_nullable<std::string>("Superman")));
+                CHECK_EQ(last.size(), 2);
+                CHECK_NULLABLE_VARIANT_EQ(last.at(make_nullable<std::string>("Meet the Parents")), 10);
+                CHECK_EQ(std::distance(first.begin(), first.end()), 3);
+                first = last;
+                CHECK_EQ(arr[0].value().size(), 2);
+                CHECK_NULLABLE_VARIANT_EQ(arr[0].value().at(make_nullable<std::string>("Meet the Parents")), 10);
+            }
+
+            SUBCASE("failed replacement leaves entries, offsets and validity unchanged")
+            {
+                map_array arr = test::make_map_array();
+                const map_array original = arr;
+                SUBCASE("incompatible mapped type")
+                {
+                    map_array donor(
+                        array(string_array(std::vector<std::string>{"a"})),
+                        array(string_array(std::vector<std::string>{"wrong type"})),
+                        map_array::offset_from_sizes(std::vector<std::size_t>{1})
+                    );
+                    CHECK_THROWS_AS(arr[0] = donor[0], std::invalid_argument);
+                }
+                SUBCASE("incompatible key type")
+                {
+                    map_array donor(
+                        array(primitive_array<int>(std::vector<int>{1})),
+                        array(primitive_array<int>(std::vector<int>{42})),
+                        map_array::offset_from_sizes(std::vector<std::size_t>{1})
+                    );
+                    CHECK_THROWS_AS(arr[0] = donor[0], std::invalid_argument);
+                }
+                SUBCASE("replacement keys are not strictly increasing")
+                {
+                    map_array donor(
+                        array(string_array(std::vector<std::string>{"b", "a"})),
+                        array(primitive_array<int>(std::vector<int>{1, 2})),
+                        map_array::offset_from_sizes(std::vector<std::size_t>{2})
+                    );
+                    CHECK_THROWS_AS(arr[0] = donor[0], std::invalid_argument);
+                }
+                CHECK_EQ(arr, original);
+                CHECK_EQ(arr.raw_keys_array()->get_arrow_proxy().length(), 6);
+                CHECK_EQ(arr.raw_items_array()->get_arrow_proxy().length(), 6);
+                CHECK_FALSE(arr[2].has_value());
+            }
+
+            SUBCASE("offset-zero borrowed view cannot replace its children")
+            {
+                map_array owner = test::make_map_array();
+                const map_array original = owner;
+                map_array view(detail::array_access::get_arrow_proxy(owner).view());
+                CHECK_THROWS_AS(view.set_value(0, owner[1].value()), arrow_proxy_exception);
+                CHECK_EQ(owner, original);
+                CHECK_EQ(view, original);
+            }
+
+            SUBCASE("replacement keeps entry lengths and null flags consistent")
+            {
+                map_array arr = test::make_map_array();
+                arr[0] = arr[1];
+                const auto& proxy = detail::array_access::get_arrow_proxy(arr);
+                CHECK_EQ(proxy.children()[0].length(), 8);
+                CHECK_EQ(arr.raw_keys_array()->get_arrow_proxy().length(), 8);
+                CHECK_EQ(arr.raw_items_array()->get_arrow_proxy().length(), 8);
+                CHECK_FALSE(arr[2].has_value());
+                arr[2] = arr[0];
+                CHECK(arr[2].has_value());
+                CHECK_EQ(arr[2].value().size(), 3);
+                CHECK_EQ(proxy.children()[0].length(), 11);
+                arr.set_value(0, map_value{});
+                CHECK(arr[0].has_value());
+                CHECK(arr[0].value().empty());
+                CHECK_EQ(proxy.children()[0].length(), 8);
+            }
+
+            SUBCASE("rebuilding entries preserves schema names")
+            {
+                map_array arr = test::make_map_array();
+                auto& proxy = detail::array_access::get_arrow_proxy(arr);
+                proxy.set_name("maps");
+                arr.raw_keys_array()->get_arrow_proxy().set_name("keys");
+                arr.raw_items_array()->get_arrow_proxy().set_name("values");
+                arr[0] = arr[1];
+                CHECK_EQ(proxy.name().value(), "maps");
+                CHECK_EQ(proxy.children()[0].children()[0].name().value(), "keys");
+                CHECK_EQ(proxy.children()[0].children()[1].name().value(), "values");
+            }
         }
 
         TEST_CASE("mutation edge cases")

@@ -191,28 +191,66 @@ namespace sparrow
         offset_buffer_type&& list_offsets
     )
     {
+        auto& proxy = get_arrow_proxy();
+        if (!proxy.owns_array() || !proxy.owns_schema() || !proxy.is_created_with_sparrow())
+        {
+            throw arrow_proxy_exception("map_array: cannot replace entries of a borrowed Arrow array");
+        }
+
+        const auto entry_count = flat_keys.size();
         array keys_array = array_empty_like(make_array_view(*raw_keys_array()));
         array items_array = array_empty_like(make_array_view(*raw_items_array()));
-        append_values(keys_array, std::move(flat_keys));
-        append_values(items_array, std::move(flat_items));
+        for (const auto& key : flat_keys)
+        {
+            insert_element(keys_array, keys_array.size(), key);
+        }
+        for (const auto& item : flat_items)
+        {
+            insert_element(items_array, items_array.size(), item);
+        }
+        auto& keys_proxy = detail::array_access::get_arrow_proxy(keys_array);
+        auto& items_proxy = detail::array_access::get_arrow_proxy(items_array);
+        keys_proxy.set_name(raw_keys_array()->get_arrow_proxy().name());
+        keys_proxy.set_metadata(raw_keys_array()->get_arrow_proxy().metadata());
+        items_proxy.set_name(raw_items_array()->get_arrow_proxy().name());
+        items_proxy.set_metadata(raw_items_array()->get_arrow_proxy().metadata());
 
         if (!check_keys_sorted(keys_array, list_offsets))
         {
             throw std::invalid_argument("map_array: map keys must be strictly increasing");
         }
 
-        auto& entries = unwrap_array<struct_array>(*p_entries_array);
-        auto& entries_proxy = detail::array_access::get_arrow_proxy(entries);
-        entries_proxy.set_length(flat_keys.size());
+        // ponytail: stage a whole-map copy for strong exception safety; stage just the changed
+        // buffers if rebuild throughput becomes important.
+        map_array replacement(*this);
+        struct_array entries(arrow_proxy(proxy.children()[0]));
+        detail::array_access::get_arrow_proxy(entries).set_length(entry_count);
         entries.set_child(std::move(keys_array), 0);
         entries.set_child(std::move(items_array), 1);
+        auto [entries_array, entries_schema] = extract_arrow_structures(std::move(entries));
+        replacement.get_arrow_proxy().set_child(0, std::move(entries_array), std::move(entries_schema));
+        replacement.p_entries_array = replacement.make_entries_array();
+        replacement.get_arrow_proxy().set_buffer(OFFSET_BUFFER_INDEX, std::move(list_offsets).extract_storage());
+        static_assert(noexcept(*this = std::move(replacement)));
 
-        get_arrow_proxy().set_buffer(OFFSET_BUFFER_INDEX, std::move(list_offsets).extract_storage());
-
-        auto flags = get_arrow_proxy().flags();
-        flags.insert(ArrowFlag::MAP_KEYS_SORTED);
-        get_arrow_proxy().set_flags(flags);
-        m_keys_sorted = true;
+        // nullable references and bitmap iterators can already be live when a rebuild starts.
+        // Keep their bitmap storage alive across the commit, and restore it if refreshing the
+        // staged proxy fails before the noexcept move.
+        const auto bitmap_size = proxy.bitmap()->size();
+        auto& bitmap = proxy.get_array_private_data()->buffers()[0];
+        auto& staged_proxy = replacement.get_arrow_proxy();
+        auto* staged_data = staged_proxy.get_array_private_data();
+        staged_data->set_buffer(0, std::move(bitmap));
+        try
+        {
+            staged_proxy.slice_inplace(0, bitmap_size);
+        }
+        catch (...)
+        {
+            bitmap = std::move(staged_data->buffers()[0]);
+            throw;
+        }
+        *this = std::move(replacement);
     }
 
     namespace

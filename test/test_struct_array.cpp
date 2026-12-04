@@ -290,15 +290,41 @@ namespace sparrow
 
             SUBCASE("a map child does not claim in-place assignment")
             {
-                // map_array::operator[] yields nullable<map_value> by value and map_value is a
-                // non-owning view, so writing through it would be silently lost. It must not be
-                // reported as writable in place.
+                // Map assignment rebuilds its entry buffers and can reject keys or child types.
+                // It must use the transactional rebuild fallback, not the struct's unchecked
+                // multi-child in-place write loop.
                 map_array map_child(
                     array(primitive_array<std::int32_t>(std::vector<nullable<std::int32_t>>{std::int32_t(1)})),
                     array(primitive_array<std::int32_t>(std::vector<nullable<std::int32_t>>{std::int32_t(2)})),
                     map_array::offset_from_sizes(std::vector<std::size_t>{1})
                 );
                 CHECK_FALSE(supports_element_assignment(array(&map_child)));
+            }
+
+            SUBCASE("a failing map child does not partially update an earlier struct field")
+            {
+                map_array target_map(
+                    array(string_array(std::vector<std::string>{"a"})),
+                    array(primitive_array<int>(std::vector<int>{2})),
+                    map_array::offset_from_sizes(std::vector<std::size_t>{1})
+                );
+                map_array donor_map(
+                    array(string_array(std::vector<std::string>{"a"})),
+                    array(string_array(std::vector<std::string>{"incompatible"})),
+                    map_array::offset_from_sizes(std::vector<std::size_t>{1})
+                );
+                struct_array target(std::vector<array>{
+                    array(primitive_array<int>(std::vector<int>{11})),
+                    array(std::move(target_map))
+                });
+                struct_array donor(std::vector<array>{
+                    array(primitive_array<int>(std::vector<int>{99})),
+                    array(std::move(donor_map))
+                });
+                const struct_array original = target;
+                CHECK_THROWS_AS(target[0] = donor[0], std::invalid_argument);
+                CHECK_EQ(target, original);
+                CHECK_NULLABLE_VARIANT_EQ(target[0].value()[0], 11);
             }
 
             SUBCASE("in-place element assignment")

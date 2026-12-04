@@ -123,7 +123,9 @@ namespace sparrow
         /**
          * @brief Replaces the entries of the map at \p index with the entries of \p value.
          *
-         * In-place element assignment through \ref map_reference forwards to this method.
+         * Element assignment through \ref map_reference forwards to this method. Replacing
+         * a map rebuilds the flat key/item buffers and offsets; it is not a buffer-in-place write.
+         * Borrowed entry views and iterators are invalidated on success.
          *
          * @param index Index of the map to replace
          * @param value Map whose entries are copied
@@ -132,6 +134,7 @@ namespace sparrow
          * @throws std::logic_error if the array has a non-zero Arrow offset
          * @throws std::invalid_argument if the array keys are not sorted or if \p value's keys
          *         are not strictly increasing
+         * @throws arrow_proxy_exception if the array does not own its Arrow structures
          */
         SPARROW_API void set_value(size_type index, const map_value& value);
 
@@ -590,8 +593,8 @@ namespace sparrow
      * Reads expose the referenced map; assigning a \ref map_value replaces its entries. The keys
      * of the array and of the assigned map must be strictly increasing.
      *
-     * References are invalidated by structural mutations of the array (`insert`, `erase`,
-     * `resize`, ...).
+     * The proxy tracks an array position. Borrowed map views, iterators and mapped references
+     * obtained from it are invalidated when the array rebuilds its entries.
      */
     class map_reference
     {
@@ -611,7 +614,6 @@ namespace sparrow
         map_reference(array_type* array, size_type index)
             : p_array(array)
             , m_index(index)
-            , m_value(static_cast<const array_type&>(*array).value(index))
         {
         }
 
@@ -629,7 +631,6 @@ namespace sparrow
         map_reference& operator=(const map_value& value)
         {
             p_array->set_value(m_index, value);
-            m_value = static_cast<const array_type&>(*p_array).value(m_index);
             return *this;
         }
 
@@ -649,97 +650,103 @@ namespace sparrow
             return operator=(static_cast<const map_reference&>(rhs));
         }
 
-        /// Materializes the referenced map.
+        /// Returns a borrowed view of the current map at this position.
         operator map_value() const
         {
-            return m_value;
+            return view();
         }
 
         [[nodiscard]] size_type size() const noexcept
         {
-            return m_value.size();
+            return view().size();
         }
 
         [[nodiscard]] bool empty() const noexcept
         {
-            return m_value.empty();
+            return view().empty();
         }
 
         [[nodiscard]] mapped_reference at(const key_type& key) const
         {
-            return m_value.at(key);
+            return view().at(key);
         }
 
         [[nodiscard]] mapped_reference operator[](const key_type& key) const
         {
-            return m_value[key];
+            return view()[key];
         }
 
         [[nodiscard]] bool contains(const key_type& key) const
         {
-            return m_value.contains(key);
+            return view().contains(key);
         }
 
         [[nodiscard]] const_iterator find(const key_type& key) const
         {
-            return m_value.find(key);
+            return view().find(key);
         }
 
         [[nodiscard]] const_iterator begin() const
         {
-            return m_value.begin();
+            return view().begin();
         }
 
         [[nodiscard]] const_iterator cbegin() const
         {
-            return m_value.cbegin();
+            return view().cbegin();
         }
 
         [[nodiscard]] const_iterator end() const
         {
-            return m_value.end();
+            return view().end();
         }
 
         [[nodiscard]] const_iterator cend() const
         {
-            return m_value.cend();
+            return view().cend();
         }
 
         [[nodiscard]] const_reverse_iterator rbegin() const
         {
-            return m_value.rbegin();
+            return view().rbegin();
         }
 
         [[nodiscard]] const_reverse_iterator crbegin() const
         {
-            return m_value.crbegin();
+            return view().crbegin();
         }
 
         [[nodiscard]] const_reverse_iterator rend() const
         {
-            return m_value.rend();
+            return view().rend();
         }
 
         [[nodiscard]] const_reverse_iterator crend() const
         {
-            return m_value.crend();
+            return view().crend();
         }
 
         [[nodiscard]] bool operator==(const map_value& rhs) const
         {
-            return m_value == rhs;
+            return view() == rhs;
         }
 
         [[nodiscard]] bool operator==(const map_reference& rhs) const
         {
-            return m_value == rhs.m_value;
+            return view() == rhs.view();
         }
 
     private:
 
+        [[nodiscard]] const map_value& view() const
+        {
+            m_value = static_cast<const array_type&>(*p_array).value(m_index);
+            return m_value;
+        }
+
         array_type* p_array = nullptr;
         size_type m_index = 0;
-        map_value m_value;
+        mutable map_value m_value;
     };
 
     template <std::ranges::range SIZES_RANGE>
