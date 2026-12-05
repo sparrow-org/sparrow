@@ -2180,12 +2180,12 @@ namespace sparrow
     {
         // Build every allocating cache before replacing live state.
         auto children = make_children(replacement);
-        const auto type_id_map = make_type_id_map(child_type_ids);
+        const auto rebuilt_type_id_map = make_type_id_map(child_type_ids);
         m_proxy = std::move(replacement);
         p_type_ids = reinterpret_cast<std::uint8_t*>(m_proxy.buffers()[0].data());
         m_children = std::move(children);
         m_child_type_ids = std::move(child_type_ids);
-        m_type_id_map = type_id_map;
+        m_type_id_map = rebuilt_type_id_map;
         if constexpr (is_dense_union_array_v<DERIVED>)
         {
             this->derived_cast().p_offsets = reinterpret_cast<std::int32_t*>(m_proxy.buffers()[1].data());
