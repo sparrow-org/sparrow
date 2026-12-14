@@ -20,6 +20,12 @@ The benchmarks use [Google Benchmark](https://github.com/google/benchmark) to me
 
 ### Access Benchmarks
 - `BM_PrimitiveArray_ElementAccess`: Tests random element access via `operator[]`
+- `BM_IndexAccess_Primitive<T>`: Tests full `operator[]` sweeps on `primitive_array<T>`
+- `BM_IteratorAccess_Primitive<T>`: Tests the same sweep through the iterator path
+- `BM_HasValueOnly_Primitive<T>`: Tests the validity bitmap path only
+- `BM_GetOnly_Primitive<T>`: Tests value extraction only, without validity checks
+- `BM_IndexAccess_TypeErased`: Tests `operator[]` sweeps on a type-erased `sparrow::array`
+- `BM_IndexAccess_<Layout>`: Tests `operator[]` sweeps on each layout (`String`, `StringView`, `Bool`, `FixedWidthBinary`, `List`, `Struct`, `Map`, `Decimal`, `Timestamp`, `Dictionary`)
 
 ### Iteration Benchmarks
 - `BM_PrimitiveArray_IteratorTraversal`: Tests iteration using iterators
