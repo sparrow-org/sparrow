@@ -41,13 +41,17 @@
 
 namespace sparrow
 {
+#ifdef _MSC_VER
+#    pragma warning(push)
+#    pragma warning(disable : 4275)
+#endif
     /**
      * @brief Exception thrown by arrow_proxy operations.
      *
      * This exception is thrown when arrow_proxy operations fail due to invalid
      * state, ownership violations, or incompatible Arrow structures.
      */
-    class arrow_proxy_exception : public std::runtime_error
+    class SPARROW_API arrow_proxy_exception : public std::runtime_error
     {
     public:
 
@@ -61,6 +65,9 @@ namespace sparrow
         {
         }
     };
+#ifdef _MSC_VER
+#    pragma warning(pop)
+#endif
 
     struct arrow_array_and_schema_pointers
     {

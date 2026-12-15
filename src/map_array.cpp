@@ -42,8 +42,8 @@ namespace sparrow
         visit(
             []<class T>(const T&)
             {
-                using value_type = typename T::value_type;
-                if constexpr (mpl::is_type_instance_of<value_type, nullable_variant>::value)
+                using key_value_type = typename T::value_type;
+                if constexpr (mpl::is_type_instance_of<key_value_type, nullable_variant>::value)
                 {
                     throw std::runtime_error("Array of variants cannot be used as array of keys in a map_array");
                 }

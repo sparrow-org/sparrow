@@ -25,6 +25,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -42,6 +43,7 @@
 #include "sparrow/layout/layout_utils.hpp"
 #include "sparrow/layout/nested_value_types.hpp"
 #include "sparrow/u8_buffer.hpp"
+#include "sparrow/union_reference.hpp"
 #include "sparrow/utils/contracts.hpp"
 #include "sparrow/utils/crtp_base.hpp"
 #include "sparrow/utils/functor_index_iterator.hpp"
@@ -236,13 +238,13 @@ namespace sparrow
          * @brief Gets mutable element at specified position.
          *
          * @param i Index of the element to access
-         * @return Value from the appropriate child array
+         * @return Mutable reference to the value stored in the child array indicated by the
+         *         type ID at position i
          *
          * @pre i must be < size()
-         * @post Returns value from child array indicated by type ID
-         * @post Value type depends on the type ID at position i
+         * @post The returned reference can be assigned a value, replacing the element
          */
-        [[nodiscard]] SPARROW_CONSTEXPR_CLANG value_type operator[](size_type i);
+        [[nodiscard]] union_reference<DERIVED> operator[](size_type i);
 
         /**
          * @brief Gets reference to the first element.
@@ -442,6 +444,22 @@ namespace sparrow
          * @brief Resizes the array, inserting `value` when it grows.
          */
         void resize(size_type new_length, const array_traits::value_type& value);
+
+        /**
+         * @brief Replaces the element at \p index with \p value.
+         *
+         * Element assignment through \ref union_reference forwards to this method. The union's
+         * buffers and children are rebuilt, creating a new child when needed; this is not a
+         * buffer-in-place write. Borrowed child values and iterators are invalidated on success.
+         *
+         * @param index Index of the element to replace
+         * @param value The value to store
+         *
+         * @pre \p index must be < size()
+         * @throws std::logic_error if the array has a non-zero Arrow offset
+         * @throws arrow_proxy_exception if the array does not own its Arrow structures
+         */
+        void set_value(size_type index, const array_traits::value_type& value);
 
         /**
          * @brief Replaces stored values at null positions.
@@ -1403,9 +1421,10 @@ namespace sparrow
     }
 
     template <class DERIVED>
-    SPARROW_CONSTEXPR_CLANG auto union_array_crtp_base<DERIVED>::operator[](std::size_t i) -> value_type
+    auto union_array_crtp_base<DERIVED>::operator[](std::size_t i) -> union_reference<DERIVED>
     {
-        return static_cast<const derived_type&>(*this)[i];
+        SPARROW_ASSERT_TRUE(i < size());
+        return union_reference<DERIVED>{this, i};
     }
 
     template <class DERIVED>
@@ -1999,6 +2018,13 @@ namespace sparrow
                     old_children
                 );
             }
+            if (child_index < old_child_count)
+            {
+                const auto& original_proxy = old_children[child_index]->get_arrow_proxy();
+                auto& child_proxy = detail::array_access::get_arrow_proxy(child);
+                child_proxy.set_name(original_proxy.name());
+                child_proxy.set_metadata(original_proxy.metadata());
+            }
             new_children.push_back(std::move(child));
         }
         return new_children;
@@ -2045,11 +2071,14 @@ namespace sparrow
         size_type return_index
     ) -> iterator
     {
+        // Build every allocating cache before replacing live state.
+        auto children = make_children(replacement);
+        const auto rebuilt_type_id_map = make_type_id_map(child_type_ids);
         m_proxy = std::move(replacement);
         p_type_ids = reinterpret_cast<std::uint8_t*>(m_proxy.buffers()[0].data());
-        m_children = make_children(m_proxy);
+        m_children = std::move(children);
         m_child_type_ids = std::move(child_type_ids);
-        m_type_id_map = make_type_id_map(m_child_type_ids);
+        m_type_id_map = rebuilt_type_id_map;
         if constexpr (is_dense_union_array_v<DERIVED>)
         {
             this->derived_cast().p_offsets = reinterpret_cast<std::int32_t*>(m_proxy.buffers()[1].data());
@@ -2064,6 +2093,11 @@ namespace sparrow
         size_type return_index
     ) -> iterator
     {
+        if (!m_proxy.owns_array() || !m_proxy.owns_schema() || !m_proxy.is_created_with_sparrow())
+        {
+            throw arrow_proxy_exception("union_array: cannot rebuild borrowed Arrow structures");
+        }
+
         const auto old_child_count = m_children.size();
 
         std::vector<std::uint8_t> child_type_ids;
@@ -2167,6 +2201,26 @@ namespace sparrow
         }
         append_rebuild_entries(entries, pos_index, old_size);
         return this->derived_cast().rebuild_in_place(std::move(entries), std::move(inserted), pos_index);
+    }
+
+    template <class DERIVED>
+    void union_array_crtp_base<DERIVED>::set_value(size_type index, const array_traits::value_type& value)
+    {
+        SPARROW_ASSERT_TRUE(index < size());
+        if (m_proxy.offset() != 0)
+        {
+            throw std::logic_error("union_array::set_value does not support sliced arrays (non-zero offset)");
+        }
+
+        const auto old_size = size();
+        std::vector<detail::union_rebuild_value> entries;
+        entries.reserve(old_size);
+        append_rebuild_entries(entries, 0, index);
+        entries.push_back(detail::union_rebuild_value{.row = 0, .inserted = true});
+        append_rebuild_entries(entries, index + 1, old_size);
+
+        std::vector<array_traits::value_type> inserted{value};
+        static_cast<void>(this->derived_cast().rebuild_in_place(std::move(entries), std::move(inserted), index));
     }
 
     /************************************
