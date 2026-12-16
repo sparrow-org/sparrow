@@ -139,7 +139,9 @@ namespace sparrow
     }
 
     record_batch::record_batch(const record_batch& rhs)
-        : m_name_list(rhs.m_name_list)
+        : m_name(rhs.m_name)
+        , m_metadata(rhs.m_metadata)
+        , m_name_list(rhs.m_name_list)
         , m_array_list(rhs.m_array_list)
         , m_array_map(rhs.m_array_map)
     {
