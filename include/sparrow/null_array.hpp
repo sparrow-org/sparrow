@@ -37,14 +37,15 @@ namespace sparrow
      * without storing actual data. It generates null values on-demand and maintains
      * position information to support all iterator operations.
      *
-     * The iterator satisfies the contiguous iterator concept despite not pointing
-     * to actual memory, as it represents a conceptually contiguous sequence of
-     * identical null values.
+     * The iterator is a random access iterator: it models a sequence of identical
+     * null values, but does not point to actual memory, so it cannot satisfy the
+     * contiguous iterator concept (which requires references convertible to pointers
+     * and to_address support).
      *
      * @tparam T The value type of the iterator (typically nullable<null_type>)
      *
      * @pre T must be default constructible to represent null values
-     * @post Iterator provides contiguous iterator semantics
+     * @post Iterator provides random access iterator semantics
      * @post Dereferencing always yields default-constructed T (null value)
      * @post Iterator operations have O(1) complexity
      *
@@ -55,12 +56,12 @@ namespace sparrow
      * @endcode
      */
     template <class T>
-    class empty_iterator : public iterator_base<empty_iterator<T>, T, std::contiguous_iterator_tag, T>
+    class empty_iterator : public iterator_base<empty_iterator<T>, T, std::random_access_iterator_tag, T>
     {
     public:
 
         using self_type = empty_iterator<T>;
-        using base_type = iterator_base<self_type, T, std::contiguous_iterator_tag, T>;
+        using base_type = iterator_base<self_type, T, std::random_access_iterator_tag, T>;
         using reference = typename base_type::reference;
         using difference_type = typename base_type::difference_type;
 
