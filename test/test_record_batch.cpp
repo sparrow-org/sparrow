@@ -313,6 +313,35 @@ namespace sparrow
             CHECK_EQ(extr, control);
         }
 
+        TEST_CASE("copy assignment replaces the column index")
+        {
+            auto record = make_record_batch(col_size);
+            record_batch replacement;
+            replacement.add_column("new", make_array_list(col_size).front());
+            const auto old_name = record.get_column_name(0);
+            record = replacement;
+            CHECK_FALSE(record.contains_column(old_name));
+            CHECK_THROWS_AS(record.get_column(old_name), std::out_of_range);
+            CHECK_EQ(&record.get_column("new"), &record.get_column(0));
+            CHECK_NE(&record.get_column("new"), &replacement.get_column("new"));
+        }
+
+        TEST_CASE("rejected columns leave the name index unchanged")
+        {
+            record_batch record;
+            auto columns = make_array_list(col_size);
+            record.add_column_reference("existing", columns.front());
+            CHECK_THROWS_AS(record.add_column("existing", columns.back()), std::invalid_argument);
+            CHECK_THROWS_AS(record.add_column_reference("", columns.back()), std::invalid_argument);
+            CHECK_THROWS_AS(
+                record.add_column("short", make_array_list(col_size - 1).front()),
+                std::invalid_argument
+            );
+            CHECK_EQ(record.nb_columns(), 1u);
+            CHECK_EQ(&record.get_column("existing"), &columns.front());
+            CHECK_FALSE(record.contains_column("short"));
+        }
+
         TEST_CASE("add_column")
         {
             auto record = make_record_batch(col_size);

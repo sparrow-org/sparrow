@@ -141,16 +141,16 @@ namespace sparrow
     record_batch::record_batch(const record_batch& rhs)
         : m_name_list(rhs.m_name_list)
         , m_array_list(rhs.m_array_list)
+        , m_array_map(rhs.m_array_map)
     {
-        update_array_map_cache();
         copy_tracker::increase(copy_tracker::key<record_batch>());
     }
 
     record_batch& record_batch::operator=(const record_batch& rhs)
     {
-        m_name_list = rhs.m_name_list;
-        m_array_list = rhs.m_array_list;
-        update_array_map_cache();
+        // Copy then move: the copied members are listed once, in the copy constructor, and a
+        // throwing copy leaves *this unchanged.
+        *this = record_batch(rhs);
         return *this;
     }
 
@@ -166,7 +166,6 @@ namespace sparrow
 
     bool record_batch::contains_column(const name_type& name) const
     {
-        update_array_map_cache();
         return m_array_map.contains(name);
     }
 
@@ -176,20 +175,24 @@ namespace sparrow
         return m_name_list[index];
     }
 
-    const array& record_batch::get_column(const name_type& name) const
+    auto record_batch::column_index(const name_type& name) const -> size_type
     {
-        return const_cast<record_batch&>(*this).get_column(name);
-    }
-
-    array& record_batch::get_column(const name_type& name)
-    {
-        update_array_map_cache();
         const auto iter = m_array_map.find(name);
         if (iter == m_array_map.end())
         {
             throw std::out_of_range("Column's name not found in record batch");
         }
-        return *(iter->second);
+        return iter->second;
+    }
+
+    const array& record_batch::get_column(const name_type& name) const
+    {
+        return get_column(column_index(name));
+    }
+
+    array& record_batch::get_column(const name_type& name)
+    {
+        return get_column(column_index(name));
     }
 
     array& record_batch::get_column(size_type index)
@@ -244,11 +247,36 @@ namespace sparrow
         return struct_array(std::move(owned_arrays), false, m_name, std::move(m_metadata));
     }
 
+    void record_batch::append_column(name_type name, array_storage_type column)
+    {
+        if (name.empty() || (!m_array_list.empty() && get_array_ptr(column)->size() != nb_rows()))
+        {
+            throw std::invalid_argument("Invalid column name or length");
+        }
+        const auto [it, inserted] = m_array_map.try_emplace(name, nb_columns());
+        if (!inserted)
+        {
+            throw std::invalid_argument("Duplicate column name");
+        }
+        try
+        {
+            m_name_list.push_back(std::move(name));
+            m_array_list.push_back(std::move(column));
+        }
+        catch (...)
+        {
+            if (m_name_list.size() > m_array_list.size())
+            {
+                m_name_list.pop_back();
+            }
+            m_array_map.erase(it);
+            throw;
+        }
+    }
+
     void record_batch::add_column(name_type name, array column)
     {
-        m_name_list.push_back(std::move(name));
-        m_array_list.push_back(std::move(column));
-        m_dirty_map = true;
+        append_column(std::move(name), std::move(column));
     }
 
     void record_batch::add_column(array column)
@@ -261,9 +289,7 @@ namespace sparrow
 
     void record_batch::add_column_reference(name_type name, array& column)
     {
-        m_name_list.push_back(std::move(name));
-        m_array_list.emplace_back(std::ref(column));
-        m_dirty_map = true;
+        append_column(std::move(name), std::ref(column));
     }
 
     void record_batch::add_column_reference(array& column)
@@ -292,27 +318,15 @@ namespace sparrow
         m_array_list.reserve(column_size);
     }
 
-    void record_batch::update_array_map_cache() const
+    void record_batch::update_array_map_cache()
     {
-        if (!m_dirty_map)
-        {
-            return;
-        }
-
-        // Columns can only be appened, so update the map
-        // in reverse order and stops when it finds a name
-        // already contained in it.
-        for (std::size_t i = m_name_list.size(); i != 0; --i)
-        {
-            const auto& name = m_name_list[i - 1];
-            array* ar = const_cast<array*>(get_array_ptr(m_array_list[i - 1]));
-            if (!m_array_map.try_emplace(name, ar).second)
-            {
-                break;
-            }
-        }
-        m_dirty_map = false;
         check_consistency();
+        m_array_map.reserve(m_name_list.size());
+        for (size_type i = 0; i < m_name_list.size(); ++i)
+        {
+            // Imported batches may repeat a name: the last column wins, as before.
+            m_array_map.insert_or_assign(m_name_list[i], i);
+        }
     }
 
     void record_batch::check_consistency() const
