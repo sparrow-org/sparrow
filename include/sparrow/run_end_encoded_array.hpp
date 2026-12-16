@@ -24,6 +24,13 @@ namespace sparrow
 {
     class run_end_encoded_array;
 
+    /**
+     * @brief Mutable reference to one element of a \ref run_end_encoded_array.
+     *
+     * The run holding the element is looked up at construction and after each assignment through
+     * this reference. Reads never modify the reference, so concurrent reads are safe. When the
+     * runs are rebuilt through another reference, reads fall back to a run lookup.
+     */
     class run_end_encoded_reference
     {
     public:
@@ -51,7 +58,7 @@ namespace sparrow
 
         run_end_encoded_array* p_array = nullptr;
         std::size_t m_index = 0;
-        mutable std::size_t m_run_index = 0;
+        std::size_t m_run_index = 0;
     };
 }
 

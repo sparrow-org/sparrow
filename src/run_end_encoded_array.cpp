@@ -281,6 +281,7 @@ namespace sparrow
     run_end_encoded_reference& run_end_encoded_reference::operator=(const value_type& rhs)
     {
         p_array->replace_logical_value(m_index, rhs);
+        m_run_index = p_array->find_run_index(static_cast<std::uint64_t>(m_index));
         return *this;
     }
 
@@ -298,13 +299,13 @@ namespace sparrow
     {
         SPARROW_ASSERT_TRUE(m_index < p_array->size());
 
-        if (m_run_index >= p_array->m_encoded_length || m_index < p_array->run_start(m_run_index)
-            || m_index >= p_array->run_end(m_run_index))
-        {
-            m_run_index = p_array->find_run_index(static_cast<std::uint64_t>(m_index));
-        }
-
-        return p_array->encoded_value(m_run_index);
+        // Another reference may have rebuilt the runs since m_run_index was computed.
+        const bool run_is_current = m_run_index < p_array->m_encoded_length
+                                    && m_index >= p_array->run_start(m_run_index)
+                                    && m_index < p_array->run_end(m_run_index);
+        return p_array->encoded_value(
+            run_is_current ? m_run_index : p_array->find_run_index(static_cast<std::uint64_t>(m_index))
+        );
     }
 
     auto run_end_encoded_array::size() const -> size_type
