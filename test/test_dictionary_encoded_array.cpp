@@ -51,6 +51,10 @@ namespace sparrow
     bool null_element_holds(const layout_type& dict)
     {
         const auto element = dict[0];
+#if SPARROW_GCC_11_2_WORKAROUND
+        using variant_type = std::decay_t<decltype(element)>;
+        using base_type = typename variant_type::base_type;
+#endif
         return !element.has_value()
                && std::visit(
                    [](const auto& nullable_value)
@@ -59,7 +63,11 @@ namespace sparrow
                            std::remove_cvref_t<typename std::decay_t<decltype(nullable_value)>::value_type>,
                            Inner>;
                    },
+#if SPARROW_GCC_11_2_WORKAROUND
+                   static_cast<const base_type&>(element)
+#else
                    element
+#endif
                );
     }
 
@@ -114,12 +122,12 @@ namespace sparrow
             };
             const layout_type ints = make(array(primitive_array<std::int32_t>(std::vector<std::int32_t>{1, 2})));
             const layout_type strings = make(array(string_array(std::vector<std::string>{"a", "b"})));
-            const layout_type doubles = make(array(primitive_array<double>(std::vector<double>{1., 2.})));
+            const layout_type doubles = make(array(primitive_array<float64_t>(std::vector<float64_t>{1., 2.})));
 
             // Read in a different order than the construction one, so the first read is not special.
             CHECK(null_element_holds<std::string_view>(strings));
             CHECK(null_element_holds<std::int32_t>(ints));
-            CHECK(null_element_holds<double>(doubles));
+            CHECK(null_element_holds<float64_t>(doubles));
             CHECK(null_element_holds<std::string_view>(strings));
 
             // The placeholder behind a null primitive is a reference: it must stay readable.
@@ -139,7 +147,7 @@ namespace sparrow
                             {
                                 if (!null_element_holds<std::string_view>(strings)
                                     || !null_element_holds<std::int32_t>(ints)
-                                    || !null_element_holds<double>(doubles))
+                                    || !null_element_holds<float64_t>(doubles))
                                 {
                                     ++failures;
                                 }
