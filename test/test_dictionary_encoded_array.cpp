@@ -51,10 +51,6 @@ namespace sparrow
     bool null_element_holds(const layout_type& dict)
     {
         const auto element = dict[0];
-#if SPARROW_GCC_11_2_WORKAROUND
-        using variant_type = std::decay_t<decltype(element)>;
-        using base_type = typename variant_type::base_type;
-#endif
         return !element.has_value()
                && std::visit(
                    [](const auto& nullable_value)
@@ -63,11 +59,7 @@ namespace sparrow
                            std::remove_cvref_t<typename std::decay_t<decltype(nullable_value)>::value_type>,
                            Inner>;
                    },
-#if SPARROW_GCC_11_2_WORKAROUND
-                   static_cast<const base_type&>(element)
-#else
-                   element
-#endif
+                   test::visitable_nullable_variant(element)
                );
     }
 

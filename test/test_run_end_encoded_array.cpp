@@ -327,7 +327,7 @@ namespace sparrow
                             }
                             return std::nullopt;
                         },
-                        value
+                        test::visitable_nullable_variant(value)
                     );
                 };
 
