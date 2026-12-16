@@ -13,16 +13,20 @@
 // limitations under the License.
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <limits>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
+#include <vector>
 
 #include "sparrow/array.hpp"
 #include "sparrow/array_api.hpp"
 #include "sparrow/arrow_interface/arrow_array_schema_proxy.hpp"
 #include "sparrow/dictionary_encoded_array.hpp"
+#include "sparrow/primitive_array.hpp"
 #include "sparrow/types/data_traits.hpp"
 #include "sparrow/types/data_type.hpp"
 #include "sparrow/utils/nullable.hpp"
@@ -40,6 +44,24 @@ namespace sparrow
 
     static const std::array<nullable<std::string>, 7>
         words{"hello", "you", {"are", false}, "not", "prepared", "!", "?"};
+
+    // The value of a null element must have the dictionary's value type, whichever array of the same
+    // key type was read first.
+    template <class Inner>
+    bool null_element_holds(const layout_type& dict)
+    {
+        const auto element = dict[0];
+        return !element.has_value()
+               && std::visit(
+                   [](const auto& nullable_value)
+                   {
+                       return std::is_same_v<
+                           std::remove_cvref_t<typename std::decay_t<decltype(nullable_value)>::value_type>,
+                           Inner>;
+                   },
+                   element
+               );
+    }
 
     inline layout_type make_dictionary()
     {
@@ -80,6 +102,59 @@ namespace sparrow
 
     TEST_SUITE("dictionary_encoded_array")
     {
+        TEST_CASE("null elements keep the value type of their own dictionary")
+        {
+            const auto make = [](array values)
+            {
+                return layout_type(
+                    layout_type::keys_buffer_type{0, 0},
+                    std::move(values),
+                    std::vector<std::size_t>{0}
+                );
+            };
+            const layout_type ints = make(array(primitive_array<std::int32_t>(std::vector<std::int32_t>{1, 2})));
+            const layout_type strings = make(array(string_array(std::vector<std::string>{"a", "b"})));
+            const layout_type doubles = make(array(primitive_array<double>(std::vector<double>{1., 2.})));
+
+            // Read in a different order than the construction one, so the first read is not special.
+            CHECK(null_element_holds<std::string_view>(strings));
+            CHECK(null_element_holds<std::int32_t>(ints));
+            CHECK(null_element_holds<double>(doubles));
+            CHECK(null_element_holds<std::string_view>(strings));
+
+            // The placeholder behind a null primitive is a reference: it must stay readable.
+            const auto null_int = ints[0];
+            CHECK_EQ(std::get<nullable<const std::int32_t&>>(null_int).get(), 0);
+
+            SUBCASE("concurrent reads of nulls from arrays with different value types")
+            {
+                std::atomic<std::size_t> failures{0};
+                std::vector<std::thread> readers;
+                for (int t = 0; t < 4; ++t)
+                {
+                    readers.emplace_back(
+                        [&]
+                        {
+                            for (int i = 0; i < 200; ++i)
+                            {
+                                if (!null_element_holds<std::string_view>(strings)
+                                    || !null_element_holds<std::int32_t>(ints)
+                                    || !null_element_holds<double>(doubles))
+                                {
+                                    ++failures;
+                                }
+                            }
+                        }
+                    );
+                }
+                for (auto& reader : readers)
+                {
+                    reader.join();
+                }
+                CHECK_EQ(failures.load(), 0);
+            }
+        }
+
         TEST_CASE("constructors")
         {
             CHECK_NOTHROW(make_dictionary());
