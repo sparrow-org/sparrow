@@ -57,6 +57,7 @@ set(SPARROW_TESTS_SOURCES
     test_builder_dict_encoded.cpp
     test_builder_run_end_encoded.cpp
     test_builder_utils.cpp
+    test_concurrent_reads.cpp
     test_date_array.cpp
     test_decimal_array.cpp
     test_decimal.cpp
