@@ -75,9 +75,16 @@ namespace sparrow
     {
         if (is_created_with_sparrow() && !m_array_is_immutable && !m_schema_is_immutable)
         {
-            get_array_private_data()->update_buffers_ptrs();
-            array_without_sanitize().buffers = get_array_private_data()->buffers_ptrs<void>();
-            array_without_sanitize().n_buffers = static_cast<int64_t>(n_buffers());
+            auto* private_data = get_array_private_data();
+            // Views and children are built over these shared C structures: only write them when they are
+            // stale, so building a proxy over up-to-date structures is read-only and safe to do concurrently.
+            if (!private_data->buffers_ptrs_up_to_date()
+                || array_without_sanitize().buffers != private_data->buffers_ptrs<void>())
+            {
+                private_data->update_buffers_ptrs();
+                array_without_sanitize().buffers = private_data->buffers_ptrs<void>();
+                array_without_sanitize().n_buffers = static_cast<int64_t>(n_buffers());
+            }
         }
         const arrow_proxy& const_this = *this;
         m_buffers = get_arrow_array_buffers(
@@ -143,6 +150,7 @@ namespace sparrow
                 );
             }
         }
+        sanitize_schema();
     }
 
     void arrow_proxy::reset()
@@ -426,6 +434,7 @@ namespace sparrow
         static constexpr const char function_name[] = "set_null_count";
         throw_if_immutable(function_name, true, false);
         array_without_sanitize().null_count = null_count;
+        sanitize_schema();
     }
 
     [[nodiscard]] size_t arrow_proxy::offset() const
@@ -789,15 +798,15 @@ namespace sparrow
         return std::holds_alternative<ArrowSchema>(m_schema);
     }
 
+    // Const reads must not write: the nullable flags are synchronized when the proxy is built and when
+    // its null count or dictionary changes (set_null_count, update_dictionary).
     [[nodiscard]] const ArrowArray& arrow_proxy::array() const
     {
-        const_cast<arrow_proxy&>(*this).sanitize_schema();
         return array_without_sanitize();
     }
 
     [[nodiscard]] const ArrowSchema& arrow_proxy::schema() const
     {
-        const_cast<arrow_proxy&>(*this).sanitize_schema();
         return schema_without_sanitize();
     }
 
@@ -1081,23 +1090,29 @@ namespace sparrow
     {
         if (is_created_with_sparrow() && !m_schema_is_immutable && !m_array_is_immutable)
         {
-            bool has_nulls = null_count() != 0;
-
-            if (m_dictionary != nullptr)
+            // Only write a missing flag, found by testing the raw bit: proxies built over shared
+            // structures (views, children) then sanitize without writing or allocating, so building
+            // them concurrently is safe.
+            const auto add_nullable_flag = [](arrow_proxy& p)
             {
-                if (m_dictionary->null_count() != 0)
+                if ((std::as_const(p).schema_without_sanitize().flags
+                     & static_cast<int64_t>(ArrowFlag::NULLABLE))
+                    == 0)
                 {
-                    auto new_dictionary_flags = m_dictionary->flags();
-                    new_dictionary_flags.emplace(ArrowFlag::NULLABLE);
-                    m_dictionary->set_flags(new_dictionary_flags);
-                    has_nulls = true;
+                    auto new_flags = p.flags();
+                    new_flags.insert(ArrowFlag::NULLABLE);
+                    p.set_flags(new_flags);
                 }
+            };
+            bool has_nulls = null_count() != 0;
+            if (m_dictionary != nullptr && m_dictionary->null_count() != 0)
+            {
+                add_nullable_flag(*m_dictionary);
+                has_nulls = true;
             }
             if (has_nulls)
             {
-                auto new_flags = flags();
-                new_flags.emplace(ArrowFlag::NULLABLE);
-                set_flags(new_flags);
+                add_nullable_flag(*this);
             }
         }
     }

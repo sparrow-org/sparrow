@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <vector>
 
 #include "sparrow/arrow_interface/arrow_array_schema_utils.hpp"
@@ -56,6 +57,10 @@ namespace sparrow
         void set_buffer(std::size_t index, const buffer_view<std::uint8_t>& buffer);
         SPARROW_CONSTEXPR_GCC_11 void resize_buffer(std::size_t index, std::size_t size, std::uint8_t value);
         SPARROW_CONSTEXPR_GCC_11 void update_buffers_ptrs();
+
+        /// True when the raw pointers already match the buffers, so update_buffers_ptrs() would not change
+        /// them.
+        [[nodiscard]] constexpr bool buffers_ptrs_up_to_date() const noexcept;
 
         template <class T>
         [[nodiscard]] constexpr const T** buffers_ptrs() noexcept;
@@ -128,5 +133,19 @@ namespace sparrow
     SPARROW_CONSTEXPR_GCC_11 void arrow_array_private_data::update_buffers_ptrs()
     {
         m_buffers_pointers = to_raw_ptr_vec<std::uint8_t>(m_buffers);
+    }
+
+    constexpr bool arrow_array_private_data::buffers_ptrs_up_to_date() const noexcept
+    {
+        return std::ranges::equal(
+            m_buffers_pointers,
+            m_buffers,
+            {},
+            {},
+            [](const buffer<std::uint8_t>& b)
+            {
+                return b.data();
+            }
+        );
     }
 }
