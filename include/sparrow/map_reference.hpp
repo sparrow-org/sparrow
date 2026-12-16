@@ -73,7 +73,7 @@ namespace sparrow
         {
             if (p_array != rhs.p_array || m_index != rhs.m_index)
             {
-                operator=(static_cast<map_value>(rhs));
+                operator=(rhs.m_value);
             }
             return *this;
         }

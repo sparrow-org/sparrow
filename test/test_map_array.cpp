@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "sparrow/array.hpp"
+#include "sparrow/debug/copy_tracker.hpp"
 #include "sparrow/map_array.hpp"
 #include "sparrow/primitive_array.hpp"
 #include "sparrow/variable_size_binary_array.hpp"
@@ -421,6 +422,17 @@ namespace sparrow
                 CHECK_THROWS_AS(unsorted.set_value(0, map_value{}), std::invalid_argument);
                 CHECK_THROWS_AS(unsorted[0] = unsorted[1], std::invalid_argument);
             }
+
+#ifdef SPARROW_TRACK_COPIES
+            SUBCASE("replacing an element does not copy the array")
+            {
+                map_array arr = test::make_map_array();
+                copy_tracker::reset(copy_tracker::key<map_array>());
+                arr[0] = arr[1];
+                CHECK_EQ(copy_tracker::count(copy_tracker::key<map_array>()), 0);
+                CHECK_EQ(arr[0].value().size(), 3);
+            }
+#endif
 
             SUBCASE("assigned proxy reads the current offsets after replacement")
             {

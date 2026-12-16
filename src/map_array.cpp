@@ -197,7 +197,6 @@ namespace sparrow
             throw arrow_proxy_exception("map_array: cannot replace entries of a borrowed Arrow array");
         }
 
-        const auto entry_count = flat_keys.size();
         array keys_array = array_empty_like(make_array_view(*raw_keys_array()));
         array items_array = array_empty_like(make_array_view(*raw_items_array()));
         for (const auto& key : flat_keys)
@@ -220,17 +219,27 @@ namespace sparrow
             throw std::invalid_argument("map_array: map keys must be strictly increasing");
         }
 
-        // ponytail: stage a whole-map copy for strong exception safety; stage just the changed
-        // buffers if rebuild throughput becomes important.
-        map_array replacement(*this);
-        struct_array entries(arrow_proxy(proxy.children()[0]));
-        detail::array_access::get_arrow_proxy(entries).set_length(entry_count);
-        entries.set_child(std::move(keys_array), 0);
-        entries.set_child(std::move(items_array), 1);
-        auto [entries_array, entries_schema] = extract_arrow_structures(std::move(entries));
-        replacement.get_arrow_proxy().set_child(0, std::move(entries_array), std::move(entries_schema));
-        replacement.p_entries_array = replacement.make_entries_array();
-        replacement.get_arrow_proxy().set_buffer(OFFSET_BUFFER_INDEX, std::move(list_offsets).extract_storage());
+        // Stage the new map for strong exception safety: *this is untouched until the noexcept move.
+        // The staged map is built from the new parts only, so the old entries are never copied; its
+        // validity buffer is the current one, moved in below.
+        auto flags = proxy.flags();
+        flags.insert(ArrowFlag::MAP_KEYS_SORTED);
+        map_array replacement(create_proxy_impl(
+            std::move(keys_array),
+            std::move(items_array),
+            std::move(list_offsets),
+            buffer<std::uint8_t>{nullptr, 0, buffer<std::uint8_t>::default_allocator()},
+            0,
+            std::move(flags),
+            proxy.name(),
+            proxy.metadata()
+        ));
+        // create_proxy_impl builds a default "entries" schema: keep the current one.
+        const auto& entries = proxy.children()[0];
+        auto& staged_entries = replacement.get_arrow_proxy().children()[0];
+        staged_entries.set_name(entries.name());
+        staged_entries.set_metadata(entries.metadata());
+        staged_entries.set_flags(entries.flags());
         static_assert(noexcept(*this = std::move(replacement)));
 
         // nullable references and bitmap iterators can already be live when a rebuild starts.
@@ -394,17 +403,33 @@ namespace sparrow
                 const auto end = static_cast<std::size_t>(old_offsets[old_row + 1]);
                 append_entry<true>(out.keys, out.items, out.offsets, old_keys, old_items, begin, end);
             };
-            const auto append_inserted_row = [&]
+            // The inserted entries are copied for every inserted row but the last one, which moves them.
+            const auto append_inserted_row = [&](bool last)
             {
-                append_entry<false>(
-                    out.keys,
-                    out.items,
-                    out.offsets,
-                    inserted_keys,
-                    inserted_items,
-                    0,
-                    inserted_entry_size
-                );
+                if (last)
+                {
+                    append_entry<true>(
+                        out.keys,
+                        out.items,
+                        out.offsets,
+                        inserted_keys,
+                        inserted_items,
+                        0,
+                        inserted_entry_size
+                    );
+                }
+                else
+                {
+                    append_entry<false>(
+                        out.keys,
+                        out.items,
+                        out.offsets,
+                        inserted_keys,
+                        inserted_items,
+                        0,
+                        inserted_entry_size
+                    );
+                }
             };
 
             const auto old_prefix_count = std::min(inserted_at, old_rows.size());
@@ -414,7 +439,7 @@ namespace sparrow
             }
             for (std::size_t i = 0; i < inserted_count; ++i)
             {
-                append_inserted_row();
+                append_inserted_row(i + 1 == inserted_count);
             }
             for (std::size_t i = old_prefix_count; i < old_rows.size(); ++i)
             {
