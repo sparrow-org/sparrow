@@ -13,7 +13,6 @@
 // limitations under the License.
 
 #include <atomic>
-#include <thread>
 #include <vector>
 
 #include "sparrow/array.hpp"
@@ -352,29 +351,19 @@ namespace sparrow
             const auto& shared = element.value();
 
             std::atomic<std::size_t> mismatches{0};
-            {
-                std::vector<std::thread> readers;
-                for (int t = 0; t < 4; ++t)
+            test::run_concurrently(
+                [&](int)
                 {
-                    readers.emplace_back(
-                        [&]
+                    for (int i = 0; i < 1000; ++i)
+                    {
+                        if (shared.size() != 3 || !shared.contains(std::string("Superman"))
+                            || shared.begin() == shared.end())
                         {
-                            for (int i = 0; i < 1000; ++i)
-                            {
-                                if (shared.size() != 3 || !shared.contains(std::string("Superman"))
-                                    || shared.begin() == shared.end())
-                                {
-                                    ++mismatches;
-                                }
-                            }
+                            ++mismatches;
                         }
-                    );
+                    }
                 }
-                for (auto& reader : readers)
-                {
-                    reader.join();
-                }
-            }
+            );
             CHECK_EQ(mismatches.load(), 0);
         }
 

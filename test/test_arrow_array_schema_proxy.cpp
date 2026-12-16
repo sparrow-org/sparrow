@@ -15,7 +15,6 @@
 
 #include <atomic>
 #include <string_view>
-#include <thread>
 #include <vector>
 
 #include "sparrow/arrow_interface/arrow_array_schema_proxy.hpp"
@@ -26,6 +25,7 @@
 #include "arrow_array_schema_creation.hpp"
 #include "doctest/doctest.h"
 #include "metadata_sample.hpp"
+#include "test_utils.hpp"
 
 TEST_SUITE("ArrowArrowSchemaProxy")
 {
@@ -404,32 +404,22 @@ TEST_SUITE("ArrowArrowSchemaProxy")
         // Const reads must see the flag already set and never write: run under TSan to detect races.
         const sparrow::arrow_proxy& shared = proxy;
         std::atomic<std::size_t> failures{0};
-        {
-            std::vector<std::thread> readers;
-            for (int t = 0; t < 4; ++t)
+        sparrow::test::run_concurrently(
+            [&](int)
             {
-                readers.emplace_back(
-                    [&]
+                for (int i = 0; i < 200; ++i)
+                {
+                    // view() builds a proxy over the same C structures: it must not write them.
+                    const auto view = shared.view();
+                    if (!(shared.schema().flags & static_cast<int64_t>(sparrow::ArrowFlag::NULLABLE))
+                        || shared.array().null_count != 2 || shared.null_count() != 2
+                        || view.null_count() != 2)
                     {
-                        for (int i = 0; i < 200; ++i)
-                        {
-                            // view() builds a proxy over the same C structures: it must not write them.
-                            const auto view = shared.view();
-                            if (!(shared.schema().flags & static_cast<int64_t>(sparrow::ArrowFlag::NULLABLE))
-                                || shared.array().null_count != 2 || shared.null_count() != 2
-                                || view.null_count() != 2)
-                            {
-                                ++failures;
-                            }
-                        }
+                        ++failures;
                     }
-                );
+                }
             }
-            for (auto& reader : readers)
-            {
-                reader.join();
-            }
-        }
+        );
         CHECK_EQ(failures.load(), 0);
 
         // A slice view with nulls is marked nullable at creation, not on first read.

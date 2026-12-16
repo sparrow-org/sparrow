@@ -18,7 +18,6 @@
 #include <limits>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -129,28 +128,20 @@ namespace sparrow
             SUBCASE("concurrent reads of nulls from arrays with different value types")
             {
                 std::atomic<std::size_t> failures{0};
-                std::vector<std::thread> readers;
-                for (int t = 0; t < 4; ++t)
-                {
-                    readers.emplace_back(
-                        [&]
+                test::run_concurrently(
+                    [&](int)
+                    {
+                        for (int i = 0; i < 200; ++i)
                         {
-                            for (int i = 0; i < 200; ++i)
+                            if (!null_element_holds<std::string_view>(strings)
+                                || !null_element_holds<std::int32_t>(ints)
+                                || !null_element_holds<float64_t>(doubles))
                             {
-                                if (!null_element_holds<std::string_view>(strings)
-                                    || !null_element_holds<std::int32_t>(ints)
-                                    || !null_element_holds<float64_t>(doubles))
-                                {
-                                    ++failures;
-                                }
+                                ++failures;
                             }
                         }
-                    );
-                }
-                for (auto& reader : readers)
-                {
-                    reader.join();
-                }
+                    }
+                );
                 CHECK_EQ(failures.load(), 0);
             }
         }

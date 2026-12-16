@@ -14,7 +14,6 @@
 
 #include <atomic>
 #include <optional>
-#include <thread>
 #include <vector>
 
 #include "sparrow/array.hpp"
@@ -332,30 +331,20 @@ namespace sparrow
                 };
 
                 std::atomic<std::size_t> mismatches{0};
-                {
-                    std::vector<std::thread> readers;
-                    for (int t = 0; t < 4; ++t)
+                test::run_concurrently(
+                    [&](int)
                     {
-                        readers.emplace_back(
-                            [&]
+                        for (int i = 0; i < 1000; ++i)
+                        {
+                            if (!shared.has_value()
+                                || read_u64(static_cast<array_traits::const_reference>(shared))
+                                       != std::uint64_t(42))
                             {
-                                for (int i = 0; i < 1000; ++i)
-                                {
-                                    if (!shared.has_value()
-                                        || read_u64(static_cast<array_traits::const_reference>(shared))
-                                               != std::uint64_t(42))
-                                    {
-                                        ++mismatches;
-                                    }
-                                }
+                                ++mismatches;
                             }
-                        );
+                        }
                     }
-                    for (auto& reader : readers)
-                    {
-                        reader.join();
-                    }
-                }
+                );
                 CHECK_EQ(mismatches.load(), 0);
                 CHECK_NULLABLE_VARIANT_EQ(rle_array[4], std::uint64_t(7));
             }

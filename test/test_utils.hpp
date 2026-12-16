@@ -1,5 +1,7 @@
 #pragma once
 #include <algorithm>
+#include <thread>
+#include <vector>
 
 #include "sparrow/array.hpp"
 #include "sparrow/utils/nullable.hpp"
@@ -85,6 +87,27 @@ namespace sparrow::test
     decltype(auto) visitable_nullable_variant(const V& value)
     {
         return (value);
+    }
+
+    // Runs body(thread_index) on 4 concurrent threads. Emscripten builds without pthreads
+    // cannot start std::thread, so run it once on the calling thread there.
+    template <class F>
+    void run_concurrently(F&& body)
+    {
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+        body(0);
+#else
+        std::vector<std::thread> threads;
+        threads.reserve(4);
+        for (int t = 0; t < 4; ++t)
+        {
+            threads.emplace_back(body, t);
+        }
+        for (auto& thread : threads)
+        {
+            thread.join();
+        }
+#endif
     }
 
     template <class ARRAY_TYPE>

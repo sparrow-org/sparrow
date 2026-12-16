@@ -19,7 +19,6 @@
 #include <atomic>
 #include <cstdint>
 #include <string>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -39,6 +38,7 @@
 #include "sparrow/variable_size_binary_view_array.hpp"
 
 #include "doctest/doctest.h"
+#include "test_utils.hpp"
 
 namespace sparrow
 {
@@ -48,28 +48,18 @@ namespace sparrow
         std::size_t count_concurrent_failures(F read_once)
         {
             std::atomic<std::size_t> failures{0};
-            {
-                std::vector<std::thread> readers;
-                for (int t = 0; t < 4; ++t)
+            test::run_concurrently(
+                [&](int)
                 {
-                    readers.emplace_back(
-                        [&]
+                    for (int i = 0; i < 200; ++i)
+                    {
+                        if (!read_once())
                         {
-                            for (int i = 0; i < 200; ++i)
-                            {
-                                if (!read_once())
-                                {
-                                    ++failures;
-                                }
-                            }
+                            ++failures;
                         }
-                    );
+                    }
                 }
-                for (auto& reader : readers)
-                {
-                    reader.join();
-                }
-            }
+            );
             return failures.load();
         }
 
