@@ -18,15 +18,17 @@
 
 namespace sparrow
 {
+    map_reference::map_reference(array_type* array, size_type index)
+        : p_array(array)
+        , m_index(index)
+        , m_value(static_cast<const array_type&>(*array).value(index))
+    {
+    }
+
     map_reference& map_reference::operator=(const map_value& value)
     {
         p_array->set_value(m_index, value);
-        return *this;
-    }
-
-    const map_value& map_reference::view() const
-    {
         m_value = static_cast<const array_type&>(*p_array).value(m_index);
-        return m_value;
+        return *this;
     }
 }

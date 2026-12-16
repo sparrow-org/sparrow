@@ -12,6 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <atomic>
+#include <thread>
+#include <vector>
+
 #include "sparrow/array.hpp"
 #include "sparrow/map_array.hpp"
 #include "sparrow/primitive_array.hpp"
@@ -323,20 +327,54 @@ namespace sparrow
             CHECK_NULLABLE_VARIANT_EQ(saved.crbegin()->first, std::string_view("Superman"));
             CHECK_NULLABLE_VARIANT_EQ((saved.crend() - 1)->first, std::string_view("Dark Knight"));
 
-            auto replacement = arr[0].value();
-            saved = replacement;
-            CHECK(saved == replacement);
-            CHECK_EQ(moved.size(), 1);
-            CHECK_NULLABLE_VARIANT_EQ(moved.at(std::string("Dark Knight")), 10);
-            moved = saved;  // Both references address the same element.
+            // Assignment refreshes the assigned reference; the other references are invalidated.
+            saved = arr[0].value();
+            CHECK(saved == arr[0].value());
+            CHECK_EQ(saved.size(), 1);
+            CHECK_NULLABLE_VARIANT_EQ(saved.at(std::string("Dark Knight")), 10);
             saved = map_value{};
-            CHECK(moved.empty());
-            CHECK(moved.begin() == moved.end());
-            CHECK(moved.crbegin() == moved.crend());
-            CHECK_FALSE(saved == replacement);
+            CHECK(saved.empty());
+            CHECK(saved.begin() == saved.end());
+            CHECK(saved.crbegin() == saved.crend());
+            CHECK(arr[1].value().empty());
+            CHECK_FALSE(saved == arr[0].value());
+            auto replacement = arr[0].value();
             saved = std::move(replacement);
             CHECK_NULLABLE_VARIANT_EQ(saved.at(std::string("Dark Knight")), 10);
             CHECK_NULLABLE_VARIANT_EQ(arr[0].value().at(std::string("Dark Knight")), 10);
+        }
+
+        TEST_CASE("concurrent reads through a shared map_reference")
+        {
+            map_array arr = test::make_map_array();
+            const auto element = arr[1];
+            const auto& shared = element.value();
+
+            std::atomic<std::size_t> mismatches{0};
+            {
+                std::vector<std::thread> readers;
+                for (int t = 0; t < 4; ++t)
+                {
+                    readers.emplace_back(
+                        [&]
+                        {
+                            for (int i = 0; i < 1000; ++i)
+                            {
+                                if (shared.size() != 3 || !shared.contains(std::string("Superman"))
+                                    || shared.begin() == shared.end())
+                                {
+                                    ++mismatches;
+                                }
+                            }
+                        }
+                    );
+                }
+                for (auto& reader : readers)
+                {
+                    reader.join();
+                }
+            }
+            CHECK_EQ(mismatches.load(), 0);
         }
 
         TEST_CASE("cleared maps retain their schema and accept new entries")
@@ -384,18 +422,19 @@ namespace sparrow
                 CHECK_THROWS_AS(unsorted[0] = unsorted[1], std::invalid_argument);
             }
 
-            SUBCASE("saved proxies read the current offsets after replacement")
+            SUBCASE("assigned proxy reads the current offsets after replacement")
             {
                 map_array arr = test::make_map_array();
                 auto first = arr[0].value();
-                auto last = arr[3].value();
-                arr[0] = arr[1];
+                first = arr[1].value();
                 CHECK_EQ(first.size(), 3);
                 CHECK(first.contains(make_nullable<std::string>("Superman")));
+                CHECK_EQ(std::distance(first.begin(), first.end()), 3);
+                auto last = arr[3].value();
                 CHECK_EQ(last.size(), 2);
                 CHECK_NULLABLE_VARIANT_EQ(last.at(make_nullable<std::string>("Meet the Parents")), 10);
-                CHECK_EQ(std::distance(first.begin(), first.end()), 3);
                 first = last;
+                CHECK_EQ(first.size(), 2);
                 CHECK_EQ(arr[0].value().size(), 2);
                 CHECK_NULLABLE_VARIANT_EQ(arr[0].value().at(make_nullable<std::string>("Meet the Parents")), 10);
             }
@@ -622,10 +661,7 @@ namespace sparrow
             CHECK_EQ(std::format("{}", erased), expected);
 
             arr[0] = arr[1];
-            CHECK_EQ(
-                std::format("{}", element.value()),
-                "<Dark Knight: 8, Meet the Parents: null, Superman: 5, >"
-            );
+            CHECK_EQ(std::format("{}", arr[0].value()), "<Dark Knight: 8, Meet the Parents: null, Superman: 5, >");
         }
 #endif
     }

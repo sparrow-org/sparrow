@@ -31,8 +31,10 @@ namespace sparrow
      * Reads expose the referenced map; assigning a \ref map_value replaces its entries. The keys
      * of the array and of the assigned map must be strictly increasing.
      *
-     * The proxy tracks an array position. Borrowed map views, iterators and mapped references
-     * obtained from it are invalidated when the array rebuilds its entries.
+     * Assigning a map value rebuilds the entries of the array: it invalidates all the existing
+     * references to elements of the array (except the assigned one), as well as the borrowed map
+     * views, iterators and mapped references obtained from them. References are also invalidated
+     * by structural mutations of the array (`insert`, `erase`, `resize`, ...).
      */
     class SPARROW_API map_reference
     {
@@ -48,12 +50,10 @@ namespace sparrow
 
         /**
          * @brief Constructs a reference to the element at the given index.
+         *
+         * @pre \p array must not be null and \p index must be < array->size().
          */
-        map_reference(array_type* array, size_type index)
-            : p_array(array)
-            , m_index(index)
-        {
-        }
+        map_reference(array_type* array, size_type index);
 
         map_reference(const map_reference&) = default;
         map_reference(map_reference&&) noexcept = default;
@@ -87,96 +87,95 @@ namespace sparrow
         /// Returns a borrowed view of the current map at this position.
         operator map_value() const
         {
-            return view();
+            return m_value;
         }
 
         [[nodiscard]] size_type size() const noexcept
         {
-            return view().size();
+            return m_value.size();
         }
 
         [[nodiscard]] bool empty() const noexcept
         {
-            return view().empty();
+            return m_value.empty();
         }
 
         [[nodiscard]] mapped_reference at(const key_type& key) const
         {
-            return view().at(key);
+            return m_value.at(key);
         }
 
         [[nodiscard]] mapped_reference operator[](const key_type& key) const
         {
-            return view()[key];
+            return m_value[key];
         }
 
         [[nodiscard]] bool contains(const key_type& key) const
         {
-            return view().contains(key);
+            return m_value.contains(key);
         }
 
         [[nodiscard]] const_iterator find(const key_type& key) const
         {
-            return view().find(key);
+            return m_value.find(key);
         }
 
         [[nodiscard]] const_iterator begin() const
         {
-            return view().begin();
+            return m_value.begin();
         }
 
         [[nodiscard]] const_iterator cbegin() const
         {
-            return view().cbegin();
+            return m_value.cbegin();
         }
 
         [[nodiscard]] const_iterator end() const
         {
-            return view().end();
+            return m_value.end();
         }
 
         [[nodiscard]] const_iterator cend() const
         {
-            return view().cend();
+            return m_value.cend();
         }
 
         [[nodiscard]] const_reverse_iterator rbegin() const
         {
-            return view().rbegin();
+            return m_value.rbegin();
         }
 
         [[nodiscard]] const_reverse_iterator crbegin() const
         {
-            return view().crbegin();
+            return m_value.crbegin();
         }
 
         [[nodiscard]] const_reverse_iterator rend() const
         {
-            return view().rend();
+            return m_value.rend();
         }
 
         [[nodiscard]] const_reverse_iterator crend() const
         {
-            return view().crend();
+            return m_value.crend();
         }
 
         [[nodiscard]] bool operator==(const map_value& rhs) const
         {
-            return view() == rhs;
+            return m_value == rhs;
         }
 
         [[nodiscard]] bool operator==(const map_reference& rhs) const
         {
-            return view() == rhs.view();
+            return m_value == rhs.m_value;
         }
 
     private:
 
-        [[nodiscard]] const map_value& view() const;
-
         array_type* p_array = nullptr;
         size_type m_index = 0;
-        mutable map_value m_value;
+        /** View of the referenced map, refreshed on assignment. */
+        map_value m_value;
     };
 }
 
