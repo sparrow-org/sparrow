@@ -1627,11 +1627,7 @@ namespace sparrow
             {
                 return v.has_value();
             },
-#if SPARROW_GCC_11_2_WORKAROUND
-            static_cast<const base_type&>(*this)
-#else
             *this
-#endif
         );
     }
 }
