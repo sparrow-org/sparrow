@@ -835,7 +835,7 @@ namespace sparrow
          *
          * This method provides read-write access to the dictionary arrow proxy associated
          * with this arrow array schema proxy. The dictionary is used for encoding categorical
-         * data types.
+         * data types. Mutating its null count also updates this proxy's nullable flag.
          *
          * @return std::unique_ptr<arrow_proxy>& A mutable reference to the dictionary
          *         arrow proxy, or nullptr if no dictionary is set.
@@ -1040,6 +1040,9 @@ namespace sparrow
         std::vector<sparrow::buffer_view<uint8_t>> m_buffers;
         std::vector<arrow_proxy> m_children;
         std::unique_ptr<arrow_proxy> m_dictionary;
+        // Shared by dictionary views so moves rebind their parent without extending its lifetime.
+        std::shared_ptr<ArrowSchema*> m_schema_state;
+        std::weak_ptr<ArrowSchema*> m_parent_schema;
         bool m_array_is_immutable = false;
         bool m_schema_is_immutable = false;
         bool m_is_dictionary_immutable = false;
@@ -1050,6 +1053,9 @@ namespace sparrow
 
         struct impl_tag
         {
+            bool dictionary_is_immutable = false;
+            std::shared_ptr<ArrowSchema*> schema;
+            std::weak_ptr<ArrowSchema*> parent_schema;
         };
 
         // Build an empty proxy. Convenient for resizing vector of children
@@ -1065,6 +1071,7 @@ namespace sparrow
 
         void update_children();
         void update_dictionary();
+        void rebind_schema() noexcept;
         void update_null_count();
         void reset();
         void remove_dictionary();
@@ -1105,8 +1112,8 @@ namespace sparrow
         [[nodiscard]] const ArrowSchema& schema_without_sanitize() const;
 
         /**
-         * If the null_count of the proxy or the one from the dictionary is greater than 0, the schema
-         * is updated to add the ArrowFlag::NULLABLE flag.
+         * Marks mutable schemas nullable when their null count is nonzero or unknown, or their
+         * dictionary contains nulls. Dictionary mutations also update a mutable parent's flag.
          */
         void sanitize_schema();
 
@@ -1189,7 +1196,7 @@ namespace sparrow
     template <typename AA, typename AS>
         requires std::same_as<std::remove_const_t<std::remove_pointer_t<std::remove_cvref_t<AA>>>, ArrowArray>
                  && std::same_as<std::remove_const_t<std::remove_pointer_t<std::remove_cvref_t<AS>>>, ArrowSchema>
-    arrow_proxy::arrow_proxy(AA&& array, AS&& schema, impl_tag)
+    arrow_proxy::arrow_proxy(AA&& array, AS&& schema, impl_tag tag)
     {
         if constexpr (std::is_const_v<std::remove_pointer_t<std::remove_reference_t<AA>>>)
         {
@@ -1229,6 +1236,9 @@ namespace sparrow
             SPARROW_ASSERT_TRUE(schema != nullptr);
         }
 
+        m_schema_state = std::move(tag.schema);
+        m_parent_schema = std::move(tag.parent_schema);
+        m_is_dictionary_immutable = tag.dictionary_is_immutable || m_array_is_immutable || m_schema_is_immutable;
         m_children_array_immutable = std::vector<bool>(n_children(), m_array_is_immutable);
         m_children_schema_immutable = std::vector<bool>(n_children(), m_schema_is_immutable);
         validate_array_and_schema();
