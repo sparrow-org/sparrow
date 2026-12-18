@@ -22,6 +22,7 @@
 #include "sparrow/layout/array_wrapper.hpp"
 #include "sparrow/layout/layout_utils.hpp"
 #include "sparrow/layout/nested_value_types.hpp"
+#include "sparrow/map_reference.hpp"
 #include "sparrow/struct_array.hpp"
 #include "sparrow/utils/functor_index_iterator.hpp"
 
@@ -34,11 +35,11 @@ namespace sparrow
     {
         using array_type = map_array;
         using inner_value_type = map_value;
-        using inner_reference = map_value;
+        using inner_reference = map_reference;
         using inner_const_reference = map_value;
-        using value_iterator = functor_index_iterator<detail::layout_value_functor<array_type, inner_value_type>>;
+        using value_iterator = functor_index_iterator<detail::layout_value_functor<array_type, inner_reference>>;
         using const_value_iterator = functor_index_iterator<
-            detail::layout_value_functor<const array_type, inner_value_type>>;
+            detail::layout_value_functor<const array_type, inner_const_reference>>;
         using iterator_tag = std::random_access_iterator_tag;
     };
 
@@ -118,6 +119,24 @@ namespace sparrow
         using base_type::insert;
         using base_type::push_back;
         using base_type::resize;
+
+        /**
+         * @brief Replaces the entries of the map at \p index with the entries of \p value.
+         *
+         * Element assignment through \ref map_reference forwards to this method. Replacing
+         * a map rebuilds the flat key/item buffers and offsets; it is not a buffer-in-place write.
+         * Borrowed entry views and iterators are invalidated on success.
+         *
+         * @param index Index of the map to replace
+         * @param value Map whose entries are copied
+         *
+         * @pre \p index must be < size()
+         * @throws std::logic_error if the array has a non-zero Arrow offset
+         * @throws std::invalid_argument if the array keys are not sorted or if \p value's keys
+         *         are not strictly increasing
+         * @throws arrow_proxy_exception if the array does not own its Arrow structures
+         */
+        SPARROW_API void set_value(size_type index, const map_value& value);
 
         /**
          * @brief Constructs map array from Arrow proxy.
@@ -561,8 +580,11 @@ namespace sparrow
         // friend classes
         friend class array_crtp_base<map_array>;
         friend class mutable_array_base<map_array>;
-        friend class detail::layout_value_functor<map_array, map_value>;
+        friend class detail::layout_value_functor<map_array, map_reference>;
         friend class detail::layout_value_functor<const map_array, map_value>;
+
+        // needs access to this->value(i)
+        friend class map_reference;
     };
 
     template <std::ranges::range SIZES_RANGE>

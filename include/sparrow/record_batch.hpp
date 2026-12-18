@@ -47,6 +47,8 @@ namespace sparrow
      * - Consistent internal state through validation
      * - Can store arrays by value (owned) or by reference
      *
+     * Concurrent lookups are safe while the batch and its columns are not being modified.
+     *
      * @pre All arrays must have the same length
      * @pre Column names must be unique within the record batch
      * @pre Referenced arrays must outlive the record batch
@@ -446,7 +448,7 @@ namespace sparrow
          * @post Internal consistency is maintained
          * @post Array map cache is updated
          *
-         * @throws std::invalid_argument if name already exists or column size is incompatible
+         * @throws std::invalid_argument if name is empty or already exists, or column size is incompatible
          */
         SPARROW_API void add_column(name_type name, array column);
 
@@ -486,7 +488,7 @@ namespace sparrow
          * @post Internal consistency is maintained
          * @post Array map cache is updated
          *
-         * @throws std::invalid_argument if name already exists or column size is incompatible
+         * @throws std::invalid_argument if name is empty or already exists, or column size is incompatible
          */
         SPARROW_API void add_column_reference(name_type name, array& column);
 
@@ -536,13 +538,9 @@ namespace sparrow
         [[nodiscard]] std::vector<U> to_vector(R&& range) const;
 
         /**
-         * @brief Updates the internal array map cache for fast name-based lookups.
-         *
-         * @post Internal map cache reflects current name-to-array mappings
-         * @post Cache dirty flag is cleared
-         * @post Subsequent name-based lookups will be O(1) average time
+         * @brief Builds the column index during construction.
          */
-        SPARROW_API void update_array_map_cache() const;
+        SPARROW_API void update_array_map_cache();
 
         /**
          * @brief Checks the internal consistency of the record batch.
@@ -551,7 +549,6 @@ namespace sparrow
          * - Name list and array list have the same size
          * - All names are unique
          * - All arrays have the same length
-         * - Array map cache is consistent (if not dirty)
          *
          * @return true if the record batch is consistent, false otherwise
          *
@@ -569,9 +566,11 @@ namespace sparrow
         std::vector<name_type> m_name_list;                      ///< Ordered list of column names
         std::vector<array_storage_type> m_array_list;            ///< Ordered list of column arrays (owned or
                                                                  ///< referenced)
-        mutable std::unordered_map<name_type, array*> m_array_map;  ///< Cache for fast name-based
-                                                                    ///< lookup
-        mutable bool m_dirty_map = true;                            ///< Flag indicating cache needs update
+        std::unordered_map<name_type, size_type> m_array_map;    ///< Indices survive column vector
+                                                                 ///< reallocation.
+
+        [[nodiscard]] size_type column_index(const name_type& name) const;
+        void append_column(name_type name, array_storage_type column);
 
         /**
          * @brief Helper to get array pointer from storage variant.

@@ -13,7 +13,9 @@
 // limitations under the License.
 
 
+#include <atomic>
 #include <string_view>
+#include <vector>
 
 #include "sparrow/arrow_interface/arrow_array_schema_proxy.hpp"
 #include "sparrow/buffer/dynamic_bitset.hpp"
@@ -23,6 +25,7 @@
 #include "arrow_array_schema_creation.hpp"
 #include "doctest/doctest.h"
 #include "metadata_sample.hpp"
+#include "test_utils.hpp"
 
 TEST_SUITE("ArrowArrowSchemaProxy")
 {
@@ -387,6 +390,41 @@ TEST_SUITE("ArrowArrowSchemaProxy")
         auto [array, schema] = test::make_arrow_schema_and_array(false);
         const sparrow::arrow_proxy proxy(std::move(array), std::move(schema));
         CHECK_EQ(proxy.null_count(), 2);
+    }
+
+    TEST_CASE("nullable flag follows null_count without writing on reads")
+    {
+        auto [array, schema] = test::make_arrow_schema_and_array(false);
+        sparrow::arrow_proxy proxy(std::move(array), std::move(schema));
+        proxy.set_null_count(0);
+        proxy.set_flags({});
+        proxy.set_null_count(2);
+        REQUIRE(proxy.flags().contains(sparrow::ArrowFlag::NULLABLE));
+
+        // Const reads must see the flag already set and never write: run under TSan to detect races.
+        const sparrow::arrow_proxy& shared = proxy;
+        std::atomic<std::size_t> failures{0};
+        sparrow::test::run_concurrently(
+            [&](int)
+            {
+                for (int i = 0; i < 200; ++i)
+                {
+                    // view() builds a proxy over the same C structures: it must not write them.
+                    const auto view = shared.view();
+                    if (!(shared.schema().flags & static_cast<int64_t>(sparrow::ArrowFlag::NULLABLE))
+                        || shared.array().null_count != 2 || shared.null_count() != 2
+                        || view.null_count() != 2)
+                    {
+                        ++failures;
+                    }
+                }
+            }
+        );
+        CHECK_EQ(failures.load(), 0);
+
+        // A slice view with nulls is marked nullable at creation, not on first read.
+        const auto view = shared.slice_view(0, shared.length());
+        CHECK(view.flags().contains(sparrow::ArrowFlag::NULLABLE));
     }
 
     TEST_CASE("set_null_count")

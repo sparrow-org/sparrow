@@ -21,6 +21,7 @@
 #include "sparrow/variable_size_binary_array.hpp"
 
 #include "doctest/doctest.h"
+#include "metadata_sample.hpp"
 
 namespace sparrow
 {
@@ -311,6 +312,69 @@ namespace sparrow
             record_batch r(std::move(arr));
             auto extr = r.extract_struct_array();
             CHECK_EQ(extr, control);
+        }
+
+        TEST_CASE("copies keep the name and metadata")
+        {
+            const record_batch source(make_name_list(), make_array_list(col_size), "batch", metadata_sample_opt);
+            // The metadata has no accessor: it is checked on the exported struct array.
+            const auto check_name_and_metadata = [](record_batch& copy)
+            {
+                REQUIRE(copy.name().has_value());
+                CHECK_EQ(*copy.name(), "batch");
+                const struct_array exported = copy.extract_struct_array();
+                const auto metadata = detail::array_access::get_arrow_proxy(exported).metadata();
+                REQUIRE(metadata.has_value());
+                test_metadata(metadata_sample, *metadata);
+            };
+
+            SUBCASE("copy constructor")
+            {
+                record_batch copy(source);
+                check_name_and_metadata(copy);
+            }
+
+            SUBCASE("copy assignment replaces the name and metadata")
+            {
+                record_batch copy(make_name_list(), make_array_list(col_size), "other");
+                copy = source;
+                check_name_and_metadata(copy);
+
+                const record_batch unnamed(make_name_list(), make_array_list(col_size));
+                copy = unnamed;
+                CHECK_FALSE(copy.name().has_value());
+                const struct_array exported = copy.extract_struct_array();
+                CHECK_FALSE(detail::array_access::get_arrow_proxy(exported).metadata().has_value());
+            }
+        }
+
+        TEST_CASE("copy assignment replaces the column index")
+        {
+            auto record = make_record_batch(col_size);
+            record_batch replacement;
+            replacement.add_column("new", make_array_list(col_size).front());
+            const auto old_name = record.get_column_name(0);
+            record = replacement;
+            CHECK_FALSE(record.contains_column(old_name));
+            CHECK_THROWS_AS(record.get_column(old_name), std::out_of_range);
+            CHECK_EQ(&record.get_column("new"), &record.get_column(0));
+            CHECK_NE(&record.get_column("new"), &replacement.get_column("new"));
+        }
+
+        TEST_CASE("rejected columns leave the name index unchanged")
+        {
+            record_batch record;
+            auto columns = make_array_list(col_size);
+            record.add_column_reference("existing", columns.front());
+            CHECK_THROWS_AS(record.add_column("existing", columns.back()), std::invalid_argument);
+            CHECK_THROWS_AS(record.add_column_reference("", columns.back()), std::invalid_argument);
+            CHECK_THROWS_AS(
+                record.add_column("short", make_array_list(col_size - 1).front()),
+                std::invalid_argument
+            );
+            CHECK_EQ(record.nb_columns(), 1u);
+            CHECK_EQ(&record.get_column("existing"), &columns.front());
+            CHECK_FALSE(record.contains_column("short"));
         }
 
         TEST_CASE("add_column")

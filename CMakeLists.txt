@@ -324,6 +324,7 @@ set(SPARROW_HEADERS
     ${SPARROW_INCLUDE_DIR}/sparrow/duration_array.hpp
     ${SPARROW_INCLUDE_DIR}/sparrow/fixed_width_binary_array.hpp
     ${SPARROW_INCLUDE_DIR}/sparrow/list_array.hpp
+    ${SPARROW_INCLUDE_DIR}/sparrow/map_reference.hpp
     ${SPARROW_INCLUDE_DIR}/sparrow/null_array.hpp
     ${SPARROW_INCLUDE_DIR}/sparrow/primitive_array.hpp
     ${SPARROW_INCLUDE_DIR}/sparrow/record_batch.hpp
@@ -364,6 +365,7 @@ set(SPARROW_SRC
     ${SPARROW_SOURCE_DIR}/layout/struct_const_reference.cpp
     ${SPARROW_SOURCE_DIR}/layout/struct_value.cpp
     ${SPARROW_SOURCE_DIR}/map_array.cpp
+    ${SPARROW_SOURCE_DIR}/map_reference.cpp
     ${SPARROW_SOURCE_DIR}/null_array.cpp
     ${SPARROW_SOURCE_DIR}/record_batch.cpp
     ${SPARROW_SOURCE_DIR}/run_end_encoded_array.cpp

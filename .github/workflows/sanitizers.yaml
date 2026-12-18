@@ -136,5 +136,65 @@ jobs:
           exit 1
         fi
 
+  tsan:
+    runs-on: ubuntu-24.04
+    name: sanitizer / clang / 20 / thread / Debug
+    steps:
+
+    - name: Install LLVM and Clang
+      run: |
+        wget https://apt.llvm.org/llvm.sh
+        chmod +x llvm.sh
+        sudo ./llvm.sh 20
+        sudo update-alternatives --install /usr/bin/clang++ clang++ /usr/bin/clang++-20 200
+        sudo update-alternatives --install /usr/bin/clang   clang   /usr/bin/clang-20   200
+        sudo update-alternatives --set clang /usr/bin/clang-20
+        sudo update-alternatives --set clang++ /usr/bin/clang++-20
+
+    - name: Install the standard library for clang
+      run: sudo apt install libstdc++-12-dev -y
+
+    # TSan cannot map its shadow memory with the default ASLR entropy of ubuntu-24.04 runners.
+    - name: Reduce ASLR entropy for TSan
+      run: sudo sysctl vm.mmap_rnd_bits=28
+
+    - name: Checkout code
+      uses: actions/checkout@v6
+
+    - name: Set conda environment
+      uses: mamba-org/setup-micromamba@main
+      with:
+        environment-name: myenv
+        environment-file: environment-dev.yml
+        init-shell: bash
+        cache-downloads: true
+
+    # The flags are set globally instead of with USE_SANITIZER, which only instruments the test
+    # target: TSan must also instrument the sparrow library to see the races inside it.
+    - name: Configure using CMake
+      run: |
+        export CC=clang
+        export CXX=clang++
+        cmake -G Ninja \
+          -Bbuild \
+          -DCMAKE_BUILD_TYPE:STRING=Debug \
+          -DCMAKE_CXX_FLAGS="-fsanitize=thread -fno-omit-frame-pointer" \
+          -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=thread \
+          -DCMAKE_SHARED_LINKER_FLAGS=-fsanitize=thread \
+          -DUSE_DATE_POLYFILL=OFF \
+          -DBUILD_TESTS=ON \
+          -DSPARROW_CONTRACTS_THROW_ON_FAILURE=ON \
+          -DFETCH_DEPENDENCIES_WITH_CMAKE=MISSING \
+          -DSPARROW_BUILD_SHARED=ON
+
+    - name: Build tests
+      working-directory: build
+      run: cmake --build . --target test_sparrow_lib --parallel 8
+
+    # TSan makes the run fail (exit code 66) when it reports a race.
+    - name: Run tests
+      working-directory: build
+      run: cmake --build . --target run_tests
+
 
 

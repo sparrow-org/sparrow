@@ -867,11 +867,11 @@ namespace sparrow
         using keys_layout = primitive_array<IT>;
         using values_layout = cloning_ptr<array_wrapper>;
         /**
-         * Gets a dummy inner value for null references.
+         * Gets a default value of the dictionary's value type; only its type is meaningful.
          *
-         * @return Constant reference to a dummy inner value.
+         * @return A default inner value.
          */
-        [[nodiscard]] const inner_value_type& dummy_inner_value() const;
+        [[nodiscard]] inner_value_type dummy_inner_value() const;
 
         /**
          * Gets a dummy const reference for null values.
@@ -1406,10 +1406,11 @@ namespace sparrow
     }
 
     template <std::integral IT>
-    auto dictionary_encoded_array<IT>::dummy_inner_value() const -> const inner_value_type&
+    auto dictionary_encoded_array<IT>::dummy_inner_value() const -> inner_value_type
     {
-        static const inner_value_type instance = array_default_element_value(*p_values_layout);
-        return instance;
+        // Not a function-local static: it would be shared by all arrays of this key type, whatever
+        // the value type of their dictionary.
+        return array_default_element_value(*p_values_layout);
     }
 
     template <std::integral IT>
@@ -1450,13 +1451,17 @@ namespace sparrow
     template <std::integral IT>
     auto dictionary_encoded_array<IT>::dummy_const_reference() const -> const_reference
     {
-        static const const_reference instance = std::visit(
-            [](const auto& val) -> const_reference
+        return std::visit(
+            []<class V>(const V&) -> const_reference
             {
-                using inner_ref = typename arrow_traits<std::decay_t<decltype(val)>>::const_reference;
-                if constexpr (std::constructible_from<inner_ref, std::decay_t<decltype(val)>>)
+                using inner_ref = typename arrow_traits<V>::const_reference;
+                if constexpr (std::constructible_from<inner_ref, V>)
                 {
-                    return const_reference{nullable<inner_ref>(inner_ref(val), false)};
+                    // inner_ref may bind to the value (e.g. const T&), so it needs storage that outlives
+                    // the returned reference. The default value only depends on V, so one per type is safe
+                    // to share, and its initialization is thread-safe.
+                    static const V default_value{};
+                    return const_reference{nullable<inner_ref>(inner_ref(default_value), false)};
                 }
                 else
                 {
@@ -1465,7 +1470,6 @@ namespace sparrow
             },
             dummy_inner_value()
         );
-        return instance;
     }
 
     template <std::integral IT>

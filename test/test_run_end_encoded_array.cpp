@@ -12,6 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <atomic>
+#include <optional>
+#include <vector>
+
 #include "sparrow/array.hpp"
 #include "sparrow/layout/array_registry.hpp"
 #include "sparrow/primitive_array.hpp"
@@ -298,6 +302,50 @@ namespace sparrow
 
                 CHECK_NULLABLE_VARIANT_EQ(target, std::uint64_t(7));
                 CHECK_NULLABLE_VARIANT_EQ(rle_array[3], std::uint64_t(7));
+                CHECK_NULLABLE_VARIANT_EQ(rle_array[4], std::uint64_t(7));
+            }
+
+            SUBCASE("concurrent reads through a reference with an outdated run")
+            {
+                auto ref = *sparrow::next(rle_array.begin(), 5);
+                rle_array[4] = test::make_u64_value(7);  // splits the run cached by ref
+                const auto& shared = ref;
+
+                const auto read_u64 = [](const array_traits::const_reference& value)
+                {
+                    return std::visit(
+                        [](const auto& v) -> std::optional<std::uint64_t>
+                        {
+                            using inner_type = std::decay_t<typename std::decay_t<decltype(v)>::value_type>;
+                            if constexpr (std::is_same_v<inner_type, std::uint64_t>)
+                            {
+                                if (v.has_value())
+                                {
+                                    return v.value();
+                                }
+                            }
+                            return std::nullopt;
+                        },
+                        test::visitable_nullable_variant(value)
+                    );
+                };
+
+                std::atomic<std::size_t> mismatches{0};
+                test::run_concurrently(
+                    [&](int)
+                    {
+                        for (int i = 0; i < 1000; ++i)
+                        {
+                            if (!shared.has_value()
+                                || read_u64(static_cast<array_traits::const_reference>(shared))
+                                       != std::uint64_t(42))
+                            {
+                                ++mismatches;
+                            }
+                        }
+                    }
+                );
+                CHECK_EQ(mismatches.load(), 0);
                 CHECK_NULLABLE_VARIANT_EQ(rle_array[4], std::uint64_t(7));
             }
 
