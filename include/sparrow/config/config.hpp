@@ -43,19 +43,6 @@
     return static_cast<bool>(COMPILING_WITH_APPLE_CLANG);
 }
 
-// If using gcc versionn < 12, we define the constexpr keyword to be empty.
-#if defined(__GNUC__) && __GNUC__ < 12
-#    define SPARROW_CONSTEXPR_GCC_11 inline
-#else
-#    define SPARROW_CONSTEXPR_GCC_11 constexpr
-#endif
-
-#if (!defined(__clang__) && defined(__GNUC__))
-#    if (__GNUC__ < 12 && __GNUC_MINOR__ < 3)
-#        define SPARROW_GCC_11_2_WORKAROUND 1
-#    endif
-#endif
-
 // If using clang or apple-clang version < 18 or clang 18 on Android, we define the constexpr keyword to be
 // "inline".
 #if defined(__clang__) && ((__clang_major__ < 18) || (__clang_major__ == 18 && defined(__ANDROID__)))
