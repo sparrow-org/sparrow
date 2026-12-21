@@ -1257,5 +1257,92 @@ namespace sparrow
                 CHECK_FALSE(arr[1].has_value());
             }
         }
+
+        // Writes go through array::operator[] (the layout's assign() is private); every step is
+        // verified with the typed layout, which reads the view and variadic buffers directly.
+        template <class Layout, class V>
+        void check_view_writes(const std::vector<nullable<V>>& initial, const std::vector<V>& values)
+        {
+            auto expected = initial;
+            Layout layout(expected);
+            const auto matches = [&]
+            {
+                if (layout.size() != expected.size())
+                {
+                    return false;
+                }
+                for (std::size_t i = 0; i < expected.size(); ++i)
+                {
+                    const auto actual = std::as_const(layout)[i];
+                    if (actual.has_value() != expected[i].has_value())
+                    {
+                        return false;
+                    }
+                    if (actual.has_value() && !std::ranges::equal(actual.value(), expected[i].value()))
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            };
+            REQUIRE(matches());  // also covers a null element in the nullable-range constructor
+            REQUIRE_EQ(layout.null_count(), 1);
+
+            array borrowed(&layout);
+            const auto write = [&](std::size_t i, const V& v)
+            {
+                borrowed[i] = array::value_type(nullable<V>(v));
+                expected[i] = nullable<V>(v);
+                CHECK(matches());
+            };
+            write(0, values[3]);  // inline -> out-of-line (first variadic buffer index)
+            write(3, values[0]);  // out-of-line -> inline
+            write(3, values[4]);  // inline -> out-of-line again
+            write(4, values[2]);  // shrink in place: later offsets must follow
+            write(4, values[4]);  // grow in place: later offsets must follow
+            write(1, values[3]);  // null -> valid
+            borrowed[2] = nullval;
+            expected[2] = nullable<V>{};
+            CHECK(matches());
+            CHECK_EQ(layout.null_count(), 1);
+
+            Layout copy(layout);
+            CHECK_EQ(copy, layout);
+        }
+
+        TEST_CASE("view arrays keep their buffers consistent when written through array")
+        {
+            using bytes = std::vector<byte_t>;
+            const auto blob = [](std::size_t n, int seed)
+            {
+                bytes out;
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    out.push_back(byte_t(seed + static_cast<int>(i)));
+                }
+                return out;
+            };
+
+            const std::vector<std::string> strings{
+                "tiny",
+                "twelve chars",
+                "a string longer than twelve",
+                "a string that is longer than twelve bytes",
+                "another long string for the variadic buffer",
+                "short again"
+            };
+            using ns = nullable<std::string>;
+            check_view_writes<string_view_array, std::string>(
+                {ns(strings[0]), ns{}, ns(strings[1]), ns(strings[2]), ns(strings[3]), ns(strings[4])},
+                strings
+            );
+
+            const std::vector<bytes> blobs{blob(3, 1), blob(12, 20), blob(14, 40), blob(30, 60), blob(45, 90), blob(20, 120)};
+            using nb = nullable<bytes>;
+            check_view_writes<binary_view_array, bytes>(
+                {nb(blobs[0]), nb{}, nb(blobs[1]), nb(blobs[2]), nb(blobs[3]), nb(blobs[4])},
+                blobs
+            );
+        }
     }
 }
