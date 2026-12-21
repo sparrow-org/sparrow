@@ -14,6 +14,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include <benchmark/benchmark.h>
@@ -37,7 +38,7 @@ namespace sparrow::benchmark
             std::size_t sum = 0;
             for (std::size_t i = 0; i < length; ++i)
             {
-                const auto element = array[i];
+                const auto element = std::as_const(array)[i];
                 sum += element.has_value() ? 1 : 0;
             }
             ::benchmark::DoNotOptimize(sum);

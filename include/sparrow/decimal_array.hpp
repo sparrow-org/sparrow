@@ -814,13 +814,39 @@ namespace sparrow
     {
         SPARROW_ASSERT_TRUE(index < this->size());
         const auto ptr = this->get_arrow_proxy().buffers()[DATA_BUFFER_INDEX].template data<storage_type>();
-        const auto storage = rhs.storage();
-        // Scale the storage value to match the scale of the decimal type
-        const auto scaled_storage = storage
-                                    * static_cast<storage_type>(
-                                        static_cast<size_t>(std::pow(10, m_scale - rhs.scale()))
-                                    );
-        ptr[index] = scaled_storage;
+        storage_type storage = rhs.storage();
+        // Rescale the storage value to match the scale of the array. Integer
+        // arithmetic is used so that it works for every supported storage type
+        // (including int128_t and int256_t on MSVC) and truncates towards zero
+        // when the scale decreases. Large integer placeholders have no
+        // arithmetic operators, so they only accept same-scale assignment.
+        const int scale_diff = m_scale - rhs.scale();
+        if constexpr (requires(storage_type value) {
+                          value *= storage_type(10);
+                          value /= storage_type(10);
+                      })
+        {
+            for (int i = 0; i < scale_diff; ++i)
+            {
+                storage *= storage_type(10);
+            }
+            for (int i = scale_diff; i < 0; ++i)
+            {
+                storage /= storage_type(10);
+            }
+        }
+        else
+        {
+            // Placeholder large integer types have no arithmetic: only same-scale
+            // copies are possible.
+            if (scale_diff != 0)
+            {
+                throw std::runtime_error(
+                    "decimal_array::assign: rescaling a decimal storage type without arithmetic support"
+                );
+            }
+        }
+        ptr[index] = storage;
     }
 
     template <decimal_type T>

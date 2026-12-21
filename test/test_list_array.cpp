@@ -16,6 +16,7 @@
 #include <cstring>
 #include <initializer_list>
 #include <stdexcept>
+#include <utility>
 
 #include "sparrow/array.hpp"
 #include "sparrow/list_array.hpp"
@@ -385,7 +386,7 @@ namespace sparrow
                 {
                     for (inner_scalar_type i = 0; i < static_cast<inner_scalar_type>(n_flat); ++i)
                     {
-                        const auto value_variant = (*flat_values)[static_cast<std::size_t>(i)];
+                        const auto value_variant = std::as_const(*flat_values)[static_cast<std::size_t>(i)];
                         CHECK(
                             std::get<typename primitive_array<inner_scalar_type>::const_reference>(value_variant)
                                 .value()
@@ -900,7 +901,7 @@ namespace sparrow
                 {
                     for (inner_scalar_type i = 0; i < static_cast<inner_scalar_type>(n_flat); ++i)
                     {
-                        const auto value_variant = (*flat_values)[static_cast<std::size_t>(i)];
+                        const auto value_variant = std::as_const(*flat_values)[static_cast<std::size_t>(i)];
                         CHECK(
                             std::get<typename primitive_array<inner_scalar_type>::const_reference>(value_variant)
                                 .value()

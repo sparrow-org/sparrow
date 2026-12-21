@@ -620,6 +620,8 @@ namespace sparrow
         friend base_type::base_type::base_type;
         friend class detail::layout_value_functor<self_type, inner_reference>;
         friend class detail::layout_value_functor<const self_type, inner_const_reference>;
+        // array::operator[] writes elements through the private assign().
+        friend class array;
     };
 
     template <std::ranges::sized_range T, class CR, typename Ext>
@@ -855,7 +857,7 @@ namespace sparrow
                       | std::views::transform(
                           [](const auto& v)
                           {
-                              return static_cast<T>(v.value());
+                              return v.has_value() ? static_cast<T>(v.value()) : T{};
                           }
                       );
 
@@ -1240,7 +1242,10 @@ namespace sparrow
                 update_buffer_sizes_metadata(buffer_sizes_buffer, static_cast<std::int64_t>(new_var_buffer_size));
             }
 
-            std::ranges::copy(transformed_data, var_data_buffer.data() + final_offset);
+            std::ranges::copy(
+                rhs | std::ranges::views::transform(transform_to<std::uint8_t, typename T::value_type>),
+                var_data_buffer.data() + final_offset
+            );
 
             // Update view structure for long string format
             // Write prefix (first 4 bytes)
@@ -1251,10 +1256,9 @@ namespace sparrow
                                       );
             std::ranges::copy(prefix_transformed, view_ptr + PREFIX_OFFSET);
 
-            write_int32_unaligned(
-                view_ptr + BUFFER_INDEX_OFFSET,
-                static_cast<std::int32_t>(FIRST_VAR_DATA_BUFFER_INDEX)
-            );
+            // The view stores the index among the variadic data buffers (read back as
+            // buffers()[index + FIRST_VAR_DATA_BUFFER_INDEX]), so the first one is 0.
+            write_int32_unaligned(view_ptr + BUFFER_INDEX_OFFSET, std::int32_t{0});
 
             write_int32_unaligned(view_ptr + BUFFER_OFFSET_OFFSET, static_cast<std::int32_t>(final_offset));
         }

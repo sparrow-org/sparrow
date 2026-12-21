@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <utility>
+
 #include "sparrow/array.hpp"
 #include "sparrow/layout/array_helper.hpp"
 #include "sparrow/primitive_array.hpp"
@@ -101,7 +103,7 @@ namespace sparrow
             CHECK(rebuilt.empty());
             append_values(rebuilt, snapshot);
             CHECK_EQ(rebuilt.size(), 1);
-            CHECK_EQ(std::get<string_array::const_reference>(rebuilt[0]).value(), "one");
+            CHECK_EQ(std::get<string_array::const_reference>(std::as_const(rebuilt)[0]).value(), "one");
 
             const auto single_element = array_make_from_element(snapshot[0]);
             CHECK_EQ(single_element.size(), 1);

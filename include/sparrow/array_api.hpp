@@ -54,6 +54,7 @@ namespace sparrow
         using size_type = std::size_t;
         using value_type = array_traits::value_type;
         using const_reference = array_traits::const_reference;
+        class reference;
 
         using const_iterator = array_const_iterator;
         using iterator = const_iterator;
@@ -258,6 +259,14 @@ namespace sparrow
          * @param index The position of the element in the \ref array. Must be less than \ref size.
          */
         SPARROW_API const_reference operator[](size_type index) const;
+
+        /**
+         * Returns an assignable reference to the element at index.
+         *
+         * Writes require mutable Arrow structures created with sparrow. Numeric conversions
+         * follow push_back and resize; const element access and iterators remain read-only.
+         */
+        [[nodiscard]] SPARROW_API reference operator[](size_type index);
 
         /**
          * Returns a constant reference to the first element in the container.
@@ -489,9 +498,65 @@ namespace sparrow
          */
         [[nodiscard]] SPARROW_API const arrow_proxy& get_arrow_proxy() const;
 
+        void set_value(size_type index, const value_type& value);
+
         cloning_ptr<array_wrapper> p_array = nullptr;
 
         friend class detail::array_access;
+    };
+
+    /**
+     * Mutable reference to an array position. Reads are evaluated when converted; assigning
+     * another reference copies its current value, rather than rebinding the destination.
+     * The array must outlive the reference, and its index must remain in range.
+     */
+    class array::reference
+    {
+    public:
+
+        reference(const reference&) noexcept = default;
+        reference(reference&&) noexcept = default;
+
+        SPARROW_API operator const_reference() const;
+        SPARROW_API operator value_type() const;
+        [[nodiscard]] SPARROW_API bool has_value() const;
+
+        explicit operator bool() const
+        {
+            return has_value();
+        }
+
+        SPARROW_API reference& operator=(const value_type& value);
+        SPARROW_API reference& operator=(const reference& rhs);
+        SPARROW_API reference& operator=(reference&& rhs);
+
+        reference& operator=(nullval_t)
+        {
+            return operator=(value_type{nullable<null_type>{}});
+        }
+
+        friend bool operator==(const reference& lhs, const reference& rhs)
+        {
+            return static_cast<const_reference>(lhs) == static_cast<const_reference>(rhs);
+        }
+
+        friend bool operator==(const reference& lhs, const const_reference& rhs)
+        {
+            return static_cast<const_reference>(lhs) == rhs;
+        }
+
+    private:
+
+        reference(array& owner, size_type index) noexcept
+            : p_array(&owner)
+            , m_index(index)
+        {
+        }
+
+        array* p_array;
+        size_type m_index;
+
+        friend class array;
     };
 
     /**
