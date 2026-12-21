@@ -882,7 +882,7 @@ namespace sparrow
             SUBCASE("converts value to layout type")
             {
                 array arr(test::make_int_array({1}));
-                arr.push_back(make_nullable(2.5));
+                arr.push_back(make_nullable<float64_t>(2.5));
                 CHECK(arr == array(test::make_int_array({1, 2})));
             }
 
@@ -953,7 +953,7 @@ namespace sparrow
             SUBCASE("grows with a converted value")
             {
                 array arr(test::make_int_array({1}));
-                arr.resize(3, make_nullable(2.5));
+                arr.resize(3, make_nullable<float64_t>(2.5));
 
                 CHECK(arr == array(test::make_int_array({1, 2, 2})));
             }
