@@ -1691,11 +1691,7 @@ namespace sparrow
                 {
                     return make_null_dynamic_value(typed_value.get());
                 },
-#if SPARROW_GCC_11_2_WORKAROUND
-                static_cast<const dynamic_value::base_type&>(value)
-#else
                 value
-#endif
             );
         }
 
