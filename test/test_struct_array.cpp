@@ -16,6 +16,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 
 #include "sparrow/array.hpp"
 #include "sparrow/layout/array_helper.hpp"
@@ -933,7 +934,7 @@ namespace sparrow
             REQUIRE_EQ(built.size(), 1);
             CHECK_EQ(built.data_type(), data_type::STRUCT);
 
-            const auto element = std::get<nullable<struct_const_reference>>(built[0]);
+            const auto element = std::get<nullable<struct_const_reference>>(std::as_const(built)[0]);
             REQUIRE(element.has_value());
             CHECK_NULLABLE_VARIANT_EQ(element.value()[0], std::int32_t(1));
             CHECK_NULLABLE_VARIANT_EQ(element.value()[1], std::uint8_t(1));
@@ -957,7 +958,7 @@ namespace sparrow
             source[1] = static_cast<struct_value>(source[2].value());
 
             CHECK_NULLABLE_VARIANT_EQ(
-                std::get<nullable<struct_const_reference>>(built[0]).value()[0],
+                std::get<nullable<struct_const_reference>>(std::as_const(built)[0]).value()[0],
                 std::int32_t(1)
             );
             CHECK_NULLABLE_VARIANT_EQ(source[1].value()[0], std::int32_t(2));
@@ -972,7 +973,7 @@ namespace sparrow
 
             array built = array_make_from_element(view);
             REQUIRE_EQ(built.size(), 1);
-            const auto element = std::get<nullable<struct_const_reference>>(built[0]);
+            const auto element = std::get<nullable<struct_const_reference>>(std::as_const(built)[0]);
             REQUIRE(element.has_value());
             CHECK_NULLABLE_VARIANT_EQ(element.value()[0], std::int32_t(1));
         }
@@ -998,7 +999,7 @@ namespace sparrow
             array destination{make()};
             append_values(destination, std::vector<array_traits::value_type>{value});
             REQUIRE_EQ(destination.size(), 4);
-            const auto appended = std::get<nullable<struct_const_reference>>(destination[3]);
+            const auto appended = std::get<nullable<struct_const_reference>>(std::as_const(destination)[3]);
             REQUIRE(appended.has_value());
             CHECK_NULLABLE_VARIANT_EQ(appended.value()[0], std::int32_t(2));
             CHECK_NULLABLE_VARIANT_EQ(appended.value()[1], std::uint8_t(2));

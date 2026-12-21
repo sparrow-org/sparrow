@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "sparrow/arrow_interface/arrow_array.hpp"
+#include "sparrow/arrow_interface/arrow_array_schema_info_utils.hpp"
 #include "sparrow/arrow_interface/arrow_array_schema_proxy.hpp"
 #include "sparrow/arrow_interface/arrow_schema.hpp"
 #include "sparrow/layout/array_factory.hpp"
@@ -151,6 +152,47 @@ namespace sparrow
     array::const_reference array::operator[](size_type index) const
     {
         return array_element(*p_array, index);
+    }
+
+    array::reference array::operator[](size_type index)
+    {
+        SPARROW_ASSERT_TRUE(index < size());
+        return reference(*this, index);
+    }
+
+    array::reference::operator array::const_reference() const
+    {
+        return std::as_const(*p_array)[m_index];
+    }
+
+    array::reference::operator array::value_type() const
+    {
+        return value_type(std::as_const(*p_array)[m_index]);
+    }
+
+    bool array::reference::has_value() const
+    {
+        return array_has_value(*p_array->p_array, m_index);
+    }
+
+    array::reference& array::reference::operator=(const value_type& value)
+    {
+        p_array->set_value(m_index, value);
+        return *this;
+    }
+
+    array::reference& array::reference::operator=(const reference& rhs)
+    {
+        if (p_array != rhs.p_array || m_index != rhs.m_index)
+        {
+            operator=(static_cast<value_type>(rhs));
+        }
+        return *this;
+    }
+
+    array::reference& array::reference::operator=(reference&& rhs)
+    {
+        return operator=(static_cast<const reference&>(rhs));
     }
 
     array::const_reference array::front() const
@@ -373,6 +415,140 @@ namespace sparrow
                 value
     #endif
             );
+        }
+    }
+
+    void array::set_value(size_type index, const value_type& value)
+    {
+        SPARROW_ASSERT_TRUE(index < size());
+        auto& proxy = get_arrow_proxy();
+        if (!proxy.is_created_with_sparrow() || proxy.is_array_const() || proxy.is_schema_const())
+        {
+            throw arrow_proxy_exception("array::operator[]: cannot write to immutable or external Arrow structures");
+        }
+        const bool has_validity = has_bitmap(proxy.data_type());
+        const auto old_null_count = has_validity ? proxy.null_count() : 0;
+        const bool was_valid = has_validity && old_null_count >= 0 && proxy.bitmap()->test(index);
+        visit(
+            [this, index, &value, has_validity](const auto& array_impl)
+            {
+                using array_type = std::remove_cvref_t<decltype(array_impl)>;
+                auto& destination = unwrap_array<array_type>(*p_array);
+                using typed_value = typename array_type::value_type;
+
+                if constexpr (std::same_as<array_type, run_end_encoded_array>)
+                {
+                    // Reject incompatible payloads before the encoded setter erases the old run.
+                    const auto current = std::as_const(destination)[index];
+                    const auto& variant = static_cast<const value_type::base_type&>(value);
+                    std::visit(
+                        [&](const auto& current_value)
+                        {
+                            using scalar_type = std::remove_cvref_t<
+                                typename std::decay_t<decltype(current_value)>::value_type>;
+                            using element_type = nullable<impl::materialized_t<scalar_type>>;
+                            if (std::holds_alternative<element_type>(variant))
+                            {
+                                destination[index] = value;
+                            }
+                            else if (std::holds_alternative<nullable<null_type>>(variant))
+                            {
+                                destination[index] = value_type(element_type{});
+                            }
+                            else
+                            {
+                                throw std::invalid_argument("array::operator[]: incompatible run-end value type");
+                            }
+                        },
+                        static_cast<const const_reference::base_type&>(current)
+                    );
+                }
+                else if constexpr (requires { destination.set_value(index, value); })
+                {
+                    destination.set_value(index, value);
+                }
+                else if constexpr (requires { destination[index].get() = value; })
+                {
+                    // References taking the whole variant (dictionary, union) handle nulls themselves,
+                    // including dictionary compaction; the nullable wrapper would only flip a flag.
+                    destination[index].get() = value;
+                }
+                else
+                {
+                    if constexpr (requires { destination[index] = nullval; })
+                    {
+                        if (has_validity && !value.has_value())
+                        {
+                            destination[index] = nullval;
+                            return;
+                        }
+                    }
+                    if constexpr (requires {
+                                      requires std::same_as<
+                                          typename array_type::inner_reference,
+                                          typename array_type::inner_const_reference>;
+                                      requires requires(typename typed_value::value_type inner) {
+                                          destination.assign(inner, index);
+                                      };
+                                  })
+                    {
+                        // View layouts hand out read-only references, so `destination[index] = value`
+                        // would only rebind a temporary: write through assign() and mark the slot valid.
+                        using variant_type = value_type::base_type;
+                        if (const auto* exact = std::get_if<typed_value>(&static_cast<const variant_type&>(value)))
+                        {
+                            destination.assign(exact->value(), index);
+                        }
+                        else
+                        {
+                            destination.assign(convert_to_typed<typed_value>(value).value(), index);
+                        }
+                        *sparrow::next(destination.bitmap_begin(), index) = true;
+                    }
+                    else if constexpr (requires { destination[index] = value; })
+                    {
+                        destination[index] = value;
+                    }
+                    else if constexpr (requires { destination[index] = std::declval<const typed_value&>(); })
+                    {
+                        // Exact alternatives can be assigned without copying their payload.
+                        const typed_value* exact = nullptr;
+                        using variant_type = value_type::base_type;
+                        if constexpr (mpl::contains<mpl::rename<variant_type, mpl::typelist>, typed_value>())
+                        {
+                            exact = std::get_if<typed_value>(&static_cast<const variant_type&>(value));
+                        }
+                        if (exact != nullptr)
+                        {
+                            destination[index] = *exact;
+                        }
+                        else
+                        {
+                            destination[index] = convert_to_typed<typed_value>(value);
+                        }
+                    }
+                    else
+                    {
+                        throw std::runtime_error("array::operator[]: layout does not support element assignment");
+                    }
+                }
+            }
+        );
+        if (has_validity)
+        {
+            if (old_null_count < 0)
+            {
+                proxy.slice_inplace(0, proxy.length());
+            }
+            else
+            {
+                const auto null_count = old_null_count + static_cast<std::int64_t>(was_valid)
+                                        - static_cast<std::int64_t>(proxy.bitmap()->test(index));
+                // Refresh a possibly newly allocated validity buffer without scanning the array.
+                proxy.update_buffers();
+                proxy.create_bitmap_view(static_cast<std::size_t>(null_count));
+                proxy.set_null_count(null_count);
+            }
         }
     }
 

@@ -1035,6 +1035,8 @@ namespace sparrow
 
     private:
 
+        friend class array;
+
         std::variant<ArrowArray*, ArrowArray> m_array;
         std::variant<ArrowSchema*, ArrowSchema> m_schema;
         std::vector<sparrow::buffer_view<uint8_t>> m_buffers;
