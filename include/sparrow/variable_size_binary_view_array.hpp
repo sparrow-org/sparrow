@@ -1179,7 +1179,7 @@ namespace sparrow
                         DATA_BUFFER_SIZE,
                         SHORT_STRING_SIZE,
                         BUFFER_OFFSET_OFFSET,
-                        current_buffer_offset + current_length,
+                        move_start - 1,  // offsets are compared with `>`: include the one at move_start
                         -static_cast<std::ptrdiff_t>(bytes_to_compact),
                         index
                     );
