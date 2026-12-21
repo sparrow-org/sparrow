@@ -382,7 +382,7 @@ namespace sparrow
          * @pre i must be < size()
          * @post Does not build the nullable proxy returned by \ref operator[]
          */
-        [[nodiscard]] constexpr inner_reference value(size_type i);
+        [[nodiscard]] constexpr inner_reference value_ref(size_type i);
 
         /**
          * @brief Gets const reference to the element at the given position.
@@ -1127,7 +1127,7 @@ namespace sparrow
     }
 
     template <class DERIVED>
-    constexpr auto list_array_crtp_base<DERIVED>::value(size_type i) -> inner_reference
+    constexpr auto list_array_crtp_base<DERIVED>::value_ref(size_type i) -> inner_reference
     {
         return inner_reference(&this->derived_cast(), i);
     }

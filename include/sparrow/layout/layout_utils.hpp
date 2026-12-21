@@ -39,7 +39,14 @@ namespace sparrow::detail
 
         [[nodiscard]] constexpr value_type operator()(std::size_t i) const
         {
-            return this->p_layout->value(i);
+            if constexpr (std::is_const_v<layout_type>)
+            {
+                return this->p_layout->value(i);
+            }
+            else
+            {
+                return this->p_layout->value_ref(i);
+            }
         }
 
     private:

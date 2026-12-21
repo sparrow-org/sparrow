@@ -113,7 +113,7 @@ namespace sparrow
         return const_value_iterator(const_value_iterator::functor_type(this), this->size());
     }
 
-    auto map_array::value(size_type i) -> inner_reference
+    auto map_array::value_ref(size_type i) -> inner_reference
     {
         return map_reference{this, i};
     }

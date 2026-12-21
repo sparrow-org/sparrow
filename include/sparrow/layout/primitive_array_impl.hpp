@@ -264,6 +264,7 @@ namespace sparrow
          * @pre i must be < size()
          * @post Does not build the nullable proxy returned by \ref operator[]
          * @post Reading a null element produces an unspecified value
+         * @note The mutable overload is not public: see value_ref.
          */
         using access_class_type::value;
 
@@ -479,6 +480,7 @@ namespace sparrow
             std::optional<METADATA_RANGE> metadata = std::nullopt
         );
 
+        using access_class_type::value_ref;
         using access_class_type::value_begin;
         using access_class_type::value_cbegin;
         using access_class_type::value_cend;

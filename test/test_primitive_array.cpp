@@ -803,19 +803,19 @@ namespace sparrow
             {
                 CHECK_EQ(read_slice.value(i), values[i + 5]);
             }
-            slice.value(1) = T{0};
-            CHECK_EQ(read.value(6), T{0});
-            array.value(7) = T{1};
+            array[6].value() = T{0};
+            CHECK_EQ(read_slice.value(1), T{0});
+            array[7].value() = T{1};
             CHECK_EQ(read_slice.value(2), T{1});
 
             primitive_array<T> replacement(std::vector<T>(64, T{1}));
             array = replacement;
             CHECK_EQ(read.value(63), T{1});
-            replacement.value(63) = T{0};
+            replacement[63].value() = T{0};
             CHECK_EQ(read.value(63), T{1});
             array = primitive_array<T>(std::vector<T>(32, T{0}));
             CHECK_EQ(read.value(31), T{0});
-            array.value(31) = T{1};
+            array[31].value() = T{1};
             CHECK_EQ(read.value(31), T{1});
         }
 

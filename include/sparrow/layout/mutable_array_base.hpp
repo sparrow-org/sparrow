@@ -228,7 +228,7 @@ namespace sparrow
     {
         SPARROW_ASSERT_TRUE(i < this->size());
         auto& derived_cast = this->derived_cast();
-        return reference(inner_reference(derived_cast.value(i)), derived_cast.has_value_ref(i));
+        return reference(inner_reference(derived_cast.value_ref(i)), derived_cast.has_value_ref(i));
     }
 
     template <class D>

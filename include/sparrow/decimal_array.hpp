@@ -252,7 +252,13 @@ namespace sparrow
          * @param i The index of the element.
          * @return Mutable reference to the decimal value.
          */
-        [[nodiscard]] constexpr inner_reference value(size_type i);
+        [[nodiscard]] constexpr inner_reference value_ref(size_type i);
+
+        // Pre-existing public mutable accessor, kept for backward compatibility.
+        [[nodiscard]] constexpr inner_reference value(size_type i)
+        {
+            return value_ref(i);
+        }
 
         /**
          * Gets a constant reference to the value at the specified index.
@@ -779,7 +785,7 @@ namespace sparrow
     }
 
     template <decimal_type T>
-    constexpr auto decimal_array<T>::value(size_type i) -> inner_reference
+    constexpr auto decimal_array<T>::value_ref(size_type i) -> inner_reference
     {
         SPARROW_ASSERT_TRUE(i < this->size());
         return inner_reference(this, i);

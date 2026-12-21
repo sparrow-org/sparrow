@@ -25,6 +25,7 @@
 #include "sparrow/buffer/dynamic_bitset/non_owning_dynamic_bitset.hpp"
 #include "sparrow/layout/array_access.hpp"
 #include "sparrow/layout/layout_iterator.hpp"
+#include "sparrow/utils/bit.hpp"
 #include "sparrow/utils/crtp_base.hpp"
 #include "sparrow/utils/iterator.hpp"
 #include "sparrow/utils/nullable.hpp"
@@ -245,7 +246,7 @@ namespace sparrow
          * @post Return value equals <tt>(*this)[i].has_value()</tt>
          * @post Does not build the nullable proxy returned by \ref operator[]
          */
-        [[nodiscard]] constexpr bool has_value(size_type i) const;
+        [[nodiscard]] constexpr bitmap_const_reference has_value(size_type i) const;
 
         /**
          * @brief Gets reference to the first element.
@@ -682,10 +683,11 @@ namespace sparrow
     }
 
     template <class D>
-    constexpr auto array_crtp_base<D>::has_value(size_type i) const -> bool
+    constexpr auto array_crtp_base<D>::has_value(size_type i) const -> bitmap_const_reference
     {
-        // Decode directly: operator[] already checks bounds, and scalar sweeps
-        // require i < size(). Avoid rebuilding bitmap iterators for each bit.
+        SPARROW_ASSERT_TRUE(i < size());
+        // Decode directly: dynamic_bitset::test re-checks bounds and buffer size on every
+        // call, which costs ~4x in scalar sweeps (see PR benchmarks).
         const std::optional<const_bitmap_type>& bits = get_arrow_proxy().const_bitmap();
         // No view, or a view over a null buffer, means "no validity information":
         // that is a non-nullable array, so every element is valid.
@@ -693,8 +695,7 @@ namespace sparrow
         {
             return true;
         }
-        const size_type pos = bits->offset() + i;
-        return (bits->data()[pos / 8] >> (pos % 8)) & std::uint8_t{1};
+        return is_bit_set(bits->data(), bits->offset() + i);
     }
 
     template <class D>

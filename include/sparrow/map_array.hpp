@@ -317,7 +317,7 @@ namespace sparrow
          * @pre i must be < size()
          * @post Returns valid reference that provides access to key-value pairs
          */
-        [[nodiscard]] SPARROW_API inner_reference value(size_type i);
+        [[nodiscard]] SPARROW_API inner_reference value_ref(size_type i);
 
         /**
          * @brief Gets const reference to map at the given position.

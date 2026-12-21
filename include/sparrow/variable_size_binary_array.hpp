@@ -423,7 +423,13 @@ namespace sparrow
          *
          * @note Internal assertion: SPARROW_ASSERT_TRUE(i < size())
          */
-        [[nodiscard]] constexpr inner_reference value(size_type i);
+        [[nodiscard]] constexpr inner_reference value_ref(size_type i);
+
+        // Pre-existing public mutable accessor, kept for backward compatibility.
+        [[nodiscard]] constexpr inner_reference value(size_type i)
+        {
+            return value_ref(i);
+        }
 
         /**
          * @brief Gets const reference to element at specified index.
@@ -1323,7 +1329,7 @@ namespace sparrow
     }
 
     template <std::ranges::sized_range T, class CR, layout_offset OT, typename Ext>
-    constexpr auto variable_size_binary_array_impl<T, CR, OT, Ext>::value(size_type i) -> inner_reference
+    constexpr auto variable_size_binary_array_impl<T, CR, OT, Ext>::value_ref(size_type i) -> inner_reference
     {
         SPARROW_ASSERT_TRUE(i < size());
         return inner_reference(this, i);
