@@ -15,6 +15,8 @@
 #include "sparrow/layout/list_value.hpp"
 
 #include "sparrow/array_api.hpp"
+#include <stdexcept>
+
 #include "sparrow/layout/array_registry.hpp"
 
 namespace sparrow
@@ -27,6 +29,15 @@ namespace sparrow
     auto list_value_iterator::dereference() const -> reference
     {
         return (*p_object)[m_index];
+    }
+
+    array list_value::to_array() const
+    {
+        if (p_flat_array == nullptr)
+        {
+            throw std::invalid_argument("list_value::to_array: the value refers to no data");
+        }
+        return p_flat_array->slice(m_index_begin, m_index_end);
     }
 
     list_value::list_value(const array* flat_array, size_type index_begin, size_type index_end)

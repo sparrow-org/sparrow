@@ -23,6 +23,8 @@
 
 #include "sparrow/array.hpp"
 #include "sparrow/layout/array_registry.hpp"
+#include "sparrow/list_array.hpp"
+#include "sparrow/map_array.hpp"
 #include "sparrow/timestamp_array.hpp"
 #include "sparrow/variable_size_binary_array.hpp"
 
@@ -101,10 +103,31 @@ namespace sparrow
                     }
                     return array{struct_array{std::move(children)}};
                 }
-                else if constexpr (std::same_as<source_value_type, list_value>
-                                   || std::same_as<source_value_type, map_value>)
+                else if constexpr (std::same_as<source_value_type, list_value>)
                 {
-                    throw std::invalid_argument("Cannot create a union child from a nested value");
+                    if (!has_value)
+                    {
+                        return array{null_array(1)};
+                    }
+                    auto values = typed_value.get().to_array();
+                    const std::vector<std::size_t> sizes{values.size()};
+                    return array{
+                        list_array(std::move(values), list_array::offset_from_sizes(sizes), true)
+                    };
+                }
+                else if constexpr (std::same_as<source_value_type, map_value>)
+                {
+                    if (!has_value)
+                    {
+                        return array{null_array(1)};
+                    }
+                    auto keys = typed_value.get().keys_to_array();
+                    const std::vector<std::size_t> sizes{keys.size()};
+                    return array{map_array(
+                        std::move(keys),
+                        typed_value.get().items_to_array(),
+                        map_array::offset_from_sizes(sizes)
+                    )};
                 }
                 else
                 {
@@ -233,7 +256,16 @@ namespace sparrow
                 };
                 if constexpr (supports_element_insert_v<destination_array_type>)
                 {
-                    const auto* typed_value = get_alternative<typename destination_array_type::value_type>(value);
+                    using element_type = typename destination_array_type::value_type;
+                    const auto* typed_value = get_alternative<element_type>(value);
+                    // An untyped null is a null of whatever type the destination holds.
+                    const element_type null_element{};
+                    if (typed_value == nullptr && std::holds_alternative<nullable<null_type>>(
+                            static_cast<const array_traits::value_type::base_type&>(value)
+                        ))
+                    {
+                        typed_value = &null_element;
+                    }
                     if (typed_value == nullptr)
                     {
                         throw std::invalid_argument(

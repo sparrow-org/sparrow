@@ -23,6 +23,7 @@
 
 namespace sparrow
 {
+    class array;
     class map_array;
 
     class SPARROW_API map_value
@@ -53,6 +54,11 @@ namespace sparrow
 
         [[nodiscard]] bool empty() const noexcept;
         [[nodiscard]] size_type size() const noexcept;
+
+        /** Returns an owning copy of the keys of the map. */
+        [[nodiscard]] array keys_to_array() const;
+        /** Returns an owning copy of the items of the map. */
+        [[nodiscard]] array items_to_array() const;
 
         [[nodiscard]] const_mapped_reference at(const key_type& key) const;
         [[nodiscard]] const_mapped_reference operator[](const key_type& key) const;

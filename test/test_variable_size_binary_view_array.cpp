@@ -1344,5 +1344,64 @@ namespace sparrow
                 blobs
             );
         }
+
+        TEST_CASE("view arrays honor the offset and keep data intact across mutations")
+        {
+            // Long values, so that everything goes through the variadic buffer.
+            const std::vector<std::string> s{
+                "value zero, longer than twelve",
+                "value one, longer than twelve",
+                "value two, longer than twelve",
+                "value three, longer than twelve",
+                "value four, longer than twelve"
+            };
+            const auto make = [](const std::vector<std::string>& v)
+            {
+                return array(string_view_array(std::vector<nullable<std::string>>(v.begin(), v.end())));
+            };
+            const auto value = [](const std::string& v)
+            {
+                return array::value_type(nullable<std::string>(v));
+            };
+
+            SUBCASE("sliced reads and writes address the slice")
+            {
+                const array parent = make({s[0], s[1], s[2]});
+                array slice = parent.slice(1, 3);
+                CHECK_EQ(slice, make({s[1], s[2]}));
+                slice[0] = value(s[4]);
+                CHECK_EQ(slice, make({s[4], s[2]}));
+                slice[1] = value("short");
+                CHECK_EQ(slice, make({s[4], "short"}));
+                CHECK_EQ(parent, make({s[0], s[1], s[2]}));
+            }
+
+            SUBCASE("sliced insert and erase")
+            {
+                array slice = make({s[0], s[1], s[2], s[3]}).slice(1, 3);
+                const array extra = make({s[4]});
+                slice.insert(slice.cbegin() + 1, extra.cbegin(), extra.cend());
+                CHECK_EQ(slice, make({s[1], s[4], s[2]}));
+                slice.erase(slice.cbegin());
+                CHECK_EQ(slice, make({s[4], s[2]}));
+            }
+
+            SUBCASE("insert in the middle does not move existing data")
+            {
+                array arr = make({s[0], s[1], s[2]});
+                const array extra = make({s[3]});
+                arr.insert(arr.cbegin() + 1, extra.cbegin(), extra.cend());
+                CHECK_EQ(arr, make({s[0], s[3], s[1], s[2]}));
+            }
+
+            SUBCASE("erase when data is not in element order")
+            {
+                // Element 0 becomes long after the others: its data sits at the end of the buffer.
+                array arr = make({"short", s[1], s[2]});
+                arr[0] = value(s[0]);
+                arr.erase(arr.cbegin() + 1);
+                CHECK_EQ(arr, make({s[0], s[2]}));
+            }
+        }
     }
 }

@@ -978,16 +978,17 @@ namespace sparrow
             CHECK_NULLABLE_VARIANT_EQ(element.value()[0], std::int32_t(1));
         }
 
-        SUBCASE("a list value is still rejected")
+        SUBCASE("a list value is copied with its child type")
         {
-            // list_value has no owning counterpart in this change, so building from it throws.
             array flat(primitive_array<std::int32_t>{std::vector<std::int32_t>{1, 2}});
             const array list_array_source{
                 list_array{std::move(flat), list_array::offset_from_sizes(std::vector<std::size_t>{2}), true}
             };
             const array_traits::value_type value = list_array_source[0];
 
-            CHECK_THROWS_AS(array_make_from_element(value), std::invalid_argument);
+            const array built = array_make_from_element(value);
+            REQUIRE_EQ(built.size(), 1);
+            CHECK(built[0] == list_array_source[0]);
         }
 
         SUBCASE("a struct value round-trips through insert")

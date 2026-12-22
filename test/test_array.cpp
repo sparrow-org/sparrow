@@ -924,7 +924,7 @@ namespace sparrow
             {
                 array arr(test::make_int_array({1}));
 
-                CHECK_THROWS_AS(arr.push_back(make_nullable(std::string{"text"})), contract_assertion_error);
+                CHECK_THROWS_AS(arr.push_back(make_nullable(std::string{"text"})), std::invalid_argument);
             }
         }
 
@@ -1096,7 +1096,7 @@ namespace sparrow
             SUBCASE("rejects incompatible values without modifying the element")
             {
                 array arr(test::make_int_array({1, 2, 3}));
-                CHECK_THROWS_AS(arr[1] = make_nullable(std::string("text")), contract_assertion_error);
+                CHECK_THROWS_AS(arr[1] = make_nullable(std::string("text")), std::invalid_argument);
                 CHECK(arr == array(test::make_int_array({1, 2, 3})));
                 CHECK_EQ(arr.size(), 3u);
                 CHECK_EQ(arr.null_count(), 0);
@@ -2052,9 +2052,10 @@ namespace sparrow
                 CHECK_EQ(decimal_array.size(), 1u);
             }
 
-            SUBCASE("rejects nested values")
+            SUBCASE("rejects nested values that refer to no data")
             {
                 CHECK_THROWS_AS(array_make_from_element(make_nullable(map_value{})), std::invalid_argument);
+                CHECK_THROWS_AS(array_make_from_element(make_nullable(list_value{})), std::invalid_argument);
             }
         }
 
@@ -2286,6 +2287,87 @@ namespace sparrow
                 CHECK_EQ(child_vec[1].size(), 3);
                 CHECK_EQ(child_vec[0].name(), "child1");
                 CHECK_EQ(child_vec[1].name(), "child2");
+            }
+        }
+
+        TEST_CASE("growth, type mismatches and nested assignments")
+        {
+            using value_type = array::value_type;
+            const value_type text{nullable<std::string>(std::string("x"))};
+
+            SUBCASE("null and run-end arrays grow with an untyped null")
+            {
+                array nulls(null_array(2));
+                nulls.resize(5);
+                CHECK_EQ(nulls.size(), 5u);
+                nulls.push_back(value_type{});
+                CHECK_EQ(nulls.size(), 6u);
+                CHECK_THROWS_AS(nulls.push_back(text), std::invalid_argument);
+                CHECK_THROWS_AS(nulls.resize(8, text), std::invalid_argument);
+                nulls.resize(1);
+                CHECK_EQ(nulls.size(), 1u);
+
+                array ree(run_end_encoded_array(
+                    array(primitive_array<std::int32_t>(std::vector<std::int32_t>{2})),
+                    array(primitive_array<std::int32_t>(std::vector<nullable<std::int32_t>>{7}))
+                ));
+                ree.resize(4);
+                ree.push_back(value_type{});
+                REQUIRE_EQ(ree.size(), 5u);
+                CHECK(std::as_const(ree)[1].has_value());
+                for (std::size_t i = 2; i < 5; ++i)
+                {
+                    CHECK_FALSE(std::as_const(ree)[i].has_value());
+                }
+            }
+
+            SUBCASE("type mismatch is a typed exception")
+            {
+                array ints(test::make_int_array({1, 2}));
+                CHECK_THROWS_AS(ints[0] = text, std::invalid_argument);
+                CHECK_THROWS_AS(ints.push_back(text), std::invalid_argument);
+                CHECK(ints == array(test::make_int_array({1, 2})));
+            }
+
+            SUBCASE("dense union takes a list value")
+            {
+                const array lists(list_array(
+                    array(primitive_array<std::int16_t>(std::vector<std::int16_t>{1, 2, 3})),
+                    list_array::offset_from_sizes(std::vector<std::size_t>{2, 1}),
+                    true
+                ));
+                array arr(dense_union_array(
+                    std::vector<array>{array(primitive_array<std::int32_t>(std::vector<std::int32_t>{10, 20}))},
+                    dense_union_array::type_id_buffer_type{std::vector<std::uint8_t>{0, 0}},
+                    dense_union_array::offset_buffer_type{std::vector<std::uint32_t>{0, 1}}
+                ));
+                arr[0] = value_type(lists[0]);
+                CHECK(std::as_const(arr)[0] == lists[0]);
+                CHECK_NULLABLE_VARIANT_EQ(arr[1], std::int32_t(20));
+            }
+
+            SUBCASE("a null map is assignable across key types")
+            {
+                // Both arrays start with a null, so that they own a validity buffer.
+                const auto offsets = []
+                {
+                    return map_array::offset_from_sizes(std::vector<std::size_t>{1, 1});
+                };
+                map_array ints(
+                    array(primitive_array<std::int32_t>(std::vector<std::int32_t>{1, 2})),
+                    array(primitive_array<std::int32_t>(std::vector<std::int32_t>{3, 4})),
+                    offsets(),
+                    std::vector<std::size_t>{1}
+                );
+                map_array strings(
+                    array(string_array(std::vector<std::string>{"a", "b"})),
+                    array(primitive_array<std::int32_t>(std::vector<std::int32_t>{5, 6})),
+                    offsets(),
+                    std::vector<std::size_t>{1}
+                );
+                REQUIRE_FALSE(std::as_const(strings)[1].has_value());
+                CHECK_NOTHROW(ints[0] = strings[1]);
+                CHECK_FALSE(std::as_const(ints)[0].has_value());
             }
         }
     }

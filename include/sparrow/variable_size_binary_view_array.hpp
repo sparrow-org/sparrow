@@ -1071,7 +1071,10 @@ namespace sparrow
         const auto new_length = static_cast<std::size_t>(std::ranges::size(rhs));
 
         auto& length_buffer = this->get_arrow_proxy().get_array_private_data()->buffers()[LENGTH_BUFFER_INDEX];
-        auto view_ptr = length_buffer.data() + (index * DATA_BUFFER_SIZE);
+        const auto physical_index = this->get_arrow_proxy().offset() + index;
+        // Offsets of every view in the buffer move together, including those outside the slice.
+        const auto view_count = length_buffer.size() / DATA_BUFFER_SIZE;
+        auto view_ptr = length_buffer.data() + (physical_index * DATA_BUFFER_SIZE);
         const auto current_length = static_cast<std::size_t>(read_int32_unaligned(view_ptr));
 
         // Update the length in the view structure
@@ -1176,13 +1179,13 @@ namespace sparrow
                     // Update buffer offsets for all elements that come after this one
                     update_buffer_offsets_after(
                         length_buffer.data(),
-                        this->size(),
+                        view_count,
                         DATA_BUFFER_SIZE,
                         SHORT_STRING_SIZE,
                         BUFFER_OFFSET_OFFSET,
                         move_start - 1,  // offsets are compared with `>`: include the one at move_start
                         -static_cast<std::ptrdiff_t>(bytes_to_compact),
-                        index
+                        physical_index
                     );
 
                     // Update buffer sizes metadata
@@ -1223,13 +1226,13 @@ namespace sparrow
                     // Update buffer offsets for all elements that come after this one
                     update_buffer_offsets_after(
                         length_buffer.data(),
-                        this->size(),
+                        view_count,
                         DATA_BUFFER_SIZE,
                         SHORT_STRING_SIZE,
                         BUFFER_OFFSET_OFFSET,
                         move_start - 1,  // threshold is just before move_start
                         static_cast<std::ptrdiff_t>(expansion_bytes),
-                        index
+                        physical_index
                     );
                 }
                 else
