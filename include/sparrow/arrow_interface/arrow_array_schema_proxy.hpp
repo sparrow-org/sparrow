@@ -1014,6 +1014,13 @@ namespace sparrow
         SPARROW_API void update_buffers();
 
         /**
+         * Allocates the validity buffer of a sparrow-created array if it does not exist yet (all
+         * elements valid). Must be called before writing through bitmap(): a lazy allocation by the
+         * write itself would leave const_bitmap() and ArrowArray::buffers[0] pointing to nothing.
+         */
+        SPARROW_API void materialize_bitmap();
+
+        /**
          * Check if the array is const.
          */
         [[nodiscard]] SPARROW_API bool is_array_const() const;

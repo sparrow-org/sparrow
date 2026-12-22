@@ -1162,6 +1162,25 @@ namespace sparrow
         return m_schema_is_immutable;
     }
 
+    void arrow_proxy::materialize_bitmap()
+    {
+        if (!m_null_bitmap.has_value() || m_null_bitmap->data() != nullptr || m_null_bitmap->size() == 0)
+        {
+            return;
+        }
+        // Clearing a bit allocates the buffer, setting it again restores the all-valid state.
+        m_null_bitmap->set(0, false);
+        m_null_bitmap->set(0, true);
+        update_buffers();
+        // Mirror the mutable view: ArrowArray::length may lag behind it in the middle of a mutation.
+        m_const_bitmap = const_bitmap_type(
+            m_null_bitmap->data(),
+            m_null_bitmap->size(),
+            static_cast<size_t>(m_null_bitmap->offset()),
+            m_null_bitmap->null_count()
+        );
+    }
+
     void arrow_proxy::create_bitmap_view(std::optional<size_t> null_count)
     {
         if (has_bitmap(data_type()))

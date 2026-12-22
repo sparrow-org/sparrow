@@ -2348,7 +2348,6 @@ namespace sparrow
 
             SUBCASE("a null map is assignable across key types")
             {
-                // Both arrays start with a null, so that they own a validity buffer.
                 const auto offsets = []
                 {
                     return map_array::offset_from_sizes(std::vector<std::size_t>{1, 1});
@@ -2356,19 +2355,40 @@ namespace sparrow
                 map_array ints(
                     array(primitive_array<std::int32_t>(std::vector<std::int32_t>{1, 2})),
                     array(primitive_array<std::int32_t>(std::vector<std::int32_t>{3, 4})),
-                    offsets(),
-                    std::vector<std::size_t>{1}
+                    offsets()
                 );
                 map_array strings(
                     array(string_array(std::vector<std::string>{"a", "b"})),
                     array(primitive_array<std::int32_t>(std::vector<std::int32_t>{5, 6})),
-                    offsets(),
-                    std::vector<std::size_t>{1}
+                    offsets()
                 );
+                strings[1] = nullval;
                 REQUIRE_FALSE(std::as_const(strings)[1].has_value());
                 CHECK_NOTHROW(ints[0] = strings[1]);
                 CHECK_FALSE(std::as_const(ints)[0].has_value());
             }
+        }
+
+        TEST_CASE("the first null written through a typed layout is visible to const reads")
+        {
+            const auto check = [](auto layout)
+            {
+                auto& proxy = ::sparrow::detail::array_access::get_arrow_proxy(layout);
+                layout[1] = nullval;
+                CHECK_FALSE(std::as_const(layout)[1].has_value());
+                CHECK(std::as_const(layout)[0].has_value());
+                // The buffer is published in the Arrow structure, so exports see the null too.
+                REQUIRE(std::as_const(proxy).array().buffers[0] != nullptr);
+                const auto* validity = static_cast<const std::uint8_t*>(std::as_const(proxy).array().buffers[0]);
+                CHECK_EQ(validity[0] & 0b11, 0b01);
+            };
+
+            check(primitive_array<std::int32_t>(std::vector<std::int32_t>{1, 2}));
+            check(list_array(
+                array(primitive_array<std::int32_t>(std::vector<std::int32_t>{1, 2})),
+                list_array::offset_from_sizes(std::vector<std::size_t>{1, 1}),
+                true
+            ));
         }
     }
 }
