@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "sparrow/array.hpp"
 #include "sparrow/layout/array_access.hpp"
 #include "sparrow/utils/nullable.hpp"
 #include "sparrow/variable_size_binary_view_array.hpp"
@@ -1211,6 +1212,50 @@ namespace sparrow
 
             // Check zero-copy for bitmap (buffer[0])
             CHECK_EQ(static_cast<const uint8_t*>(c_array.buffers[0]), original_bitmap_ptr);
+        }
+
+        TEST_CASE("view arrays honor the offset and keep long values across insert and erase")
+        {
+            const std::vector<std::string> s{
+                "value zero, longer than twelve",
+                "value one, longer than twelve",
+                "value two, longer than twelve",
+                "value three, longer than twelve"
+            };
+            const auto make = [](const std::vector<std::string>& v)
+            {
+                return array(string_view_array(std::vector<nullable<std::string>>(v.begin(), v.end())));
+            };
+
+            SUBCASE("sliced read, insert and erase")
+            {
+                array slice = make({s[0], s[1], s[2]}).slice(1, 3);
+                CHECK_EQ(slice, make({s[1], s[2]}));
+                const array extra = make({s[3]});
+                slice.insert(slice.cbegin() + 1, extra.cbegin(), extra.cend());
+                CHECK_EQ(slice, make({s[1], s[3], s[2]}));
+                slice.erase(slice.cbegin());
+                CHECK_EQ(slice, make({s[3], s[2]}));
+            }
+
+            SUBCASE("insert in the middle, then erase with data out of element order")
+            {
+                array arr = make({s[0], s[1], s[2]});
+                const array extra = make({s[3]});
+                arr.insert(arr.cbegin() + 1, extra.cbegin(), extra.cend());
+                CHECK_EQ(arr, make({s[0], s[3], s[1], s[2]}));
+                arr.erase(arr.cbegin() + 2);
+                CHECK_EQ(arr, make({s[0], s[3], s[2]}));
+            }
+
+            SUBCASE("null elements in a nullable range")
+            {
+                const string_view_array arr(
+                    std::vector<nullable<std::string>>{nullable<std::string>(s[0]), nullable<std::string>{}}
+                );
+                REQUIRE_EQ(arr.size(), 2u);
+                CHECK_FALSE(arr[1].has_value());
+            }
         }
     }
 }
