@@ -123,7 +123,7 @@ namespace sparrow
     {
     public:
 
-        using bitmap_type = non_owning_dynamic_bitset<uint8_t>;
+        using bitmap_type = non_owning_dynamic_bitset<uint8_t, mirrored_null_count>;
         using const_bitmap_type = dynamic_bitset_view<const uint8_t>;
 
         /**
@@ -1012,6 +1012,16 @@ namespace sparrow
          * Refresh the buffers views. This method should be called after modifying the buffers of the array.
          */
         SPARROW_API void update_buffers();
+
+        /**
+         * Allocates the validity buffer of a sparrow-created array if it does not exist yet (all
+         * elements valid). Must be called before writing through bitmap(): a lazy allocation by the
+         * write itself would leave const_bitmap() and ArrowArray::buffers[0] pointing to nothing.
+         */
+        SPARROW_API void materialize_bitmap();
+
+        /// Makes writes through bitmap() update ArrowArray::null_count.
+        void bind_null_count();
 
         /**
          * Check if the array is const.

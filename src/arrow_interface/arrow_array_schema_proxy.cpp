@@ -269,9 +269,12 @@ namespace sparrow
         , m_null_bitmap(std::move(other.m_null_bitmap))
         , m_const_bitmap(std::move(other.m_const_bitmap))
     {
+        bind_null_count();
         other.m_array = {};
         other.m_schema = {};
         other.reset();
+        other.m_null_bitmap.reset();
+        other.m_const_bitmap.reset();
     }
 
     arrow_proxy& arrow_proxy::operator=(arrow_proxy&& rhs) noexcept
@@ -814,6 +817,11 @@ namespace sparrow
         }
         sanitize_schema();
         ArrowArray res = std::get<ArrowArray>(std::move(m_array));
+        // The extracted structure is no longer ours to update.
+        if (m_null_bitmap.has_value())
+        {
+            m_null_bitmap->set_null_count_mirror(nullptr);
+        }
         m_array = ArrowArray{};
         reset();
         return res;
@@ -868,6 +876,8 @@ namespace sparrow
         std::swap(m_dictionary, other.m_dictionary);
         std::swap(m_null_bitmap, other.m_null_bitmap);
         std::swap(m_const_bitmap, other.m_const_bitmap);
+        bind_null_count();
+        other.bind_null_count();
     }
 
     void arrow_proxy::resize_bitmap(size_t new_size, bool value)
@@ -1126,6 +1136,36 @@ namespace sparrow
         return m_schema_is_immutable;
     }
 
+    void arrow_proxy::bind_null_count()
+    {
+        // Must be called whenever the bitmap view or the address of the ArrowArray changes: the
+        // ArrowArray may be held by value, so it moves with the proxy.
+        if (m_null_bitmap.has_value())
+        {
+            const bool writable = !empty() && !m_array_is_immutable;
+            m_null_bitmap->set_null_count_mirror(writable ? &array_without_sanitize().null_count : nullptr);
+        }
+    }
+
+    void arrow_proxy::materialize_bitmap()
+    {
+        if (!m_null_bitmap.has_value() || m_null_bitmap->data() != nullptr || m_null_bitmap->size() == 0)
+        {
+            return;
+        }
+        // Clearing a bit allocates the buffer, setting it again restores the all-valid state.
+        m_null_bitmap->set(0, false);
+        m_null_bitmap->set(0, true);
+        update_buffers();
+        // Mirror the mutable view: ArrowArray::length may lag behind it in the middle of a mutation.
+        m_const_bitmap = const_bitmap_type(
+            m_null_bitmap->data(),
+            m_null_bitmap->size(),
+            static_cast<size_t>(m_null_bitmap->offset()),
+            m_null_bitmap->null_count()
+        );
+    }
+
     void arrow_proxy::create_bitmap_view(std::optional<size_t> null_count)
     {
         if (has_bitmap(data_type()))
@@ -1143,6 +1183,7 @@ namespace sparrow
                 auto& bitmap_buffer = private_data->buffers()[bitmap_buffer_index];
                 m_null_bitmap.emplace(&bitmap_buffer, current_size, current_offset, new_null_count);
                 m_const_bitmap.emplace(bitmap_buffer.data(), current_size, current_offset, new_null_count);
+                bind_null_count();
             }
             else
             {

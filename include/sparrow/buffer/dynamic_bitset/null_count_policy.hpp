@@ -147,6 +147,40 @@ namespace sparrow
     };
 
     /**
+     * Null count tracking that also applies every change to an external counter,
+     * ArrowArray::null_count for the validity bitmap of an array.
+     *
+     * Changes are applied as increments, so several bitsets over the same buffer can share a
+     * counter. Kept apart from tracking_null_count so that other bitsets pay nothing for it.
+     */
+    class mirrored_null_count : public tracking_null_count<>
+    {
+    public:
+
+        using tracking_null_count<>::tracking_null_count;
+
+        constexpr void update_null_count(bool old_value, bool new_value) noexcept
+        {
+            tracking_null_count<>::update_null_count(old_value, new_value);
+            // A negative count means "unknown" in Arrow and stays so.
+            if (old_value != new_value && p_mirror != nullptr && *p_mirror >= 0)
+            {
+                *p_mirror += new_value ? -1 : 1;
+            }
+        }
+
+        /// Sets the counter to update; nullptr stops mirroring.
+        constexpr void set_mirror(std::int64_t* mirror) noexcept
+        {
+            p_mirror = mirror;
+        }
+
+    private:
+
+        std::int64_t* p_mirror = nullptr;
+    };
+
+    /**
      * @class non_tracking_null_count
      *
      * Policy class that disables null count tracking in dynamic_bitset_base.
