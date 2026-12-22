@@ -98,7 +98,7 @@ namespace sparrow
 
         using wrapper_ptr = array_wrapper::wrapper_ptr;
 
-        [[nodiscard]] constexpr enum data_type get_data_type() const noexcept;
+        [[nodiscard]] static constexpr enum data_type get_data_type() noexcept;
 
         constexpr array_wrapper_impl(const array_wrapper_impl&);
         [[nodiscard]] constexpr bool is_dictionary_impl() const noexcept override;
@@ -192,7 +192,7 @@ namespace sparrow
     }
 
     template <class T>
-    constexpr enum data_type array_wrapper_impl<T>::get_data_type() const noexcept
+    constexpr enum data_type array_wrapper_impl<T>::get_data_type() noexcept
     {
         return detail::get_data_type_from_array<T>::get();
     }

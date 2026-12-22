@@ -14,7 +14,10 @@
 
 #pragma once
 
+#include <array>
+#include <bit>
 #include <chrono>
+#include <cstddef>
 #if __has_include(<format>)
 #    include <format>
 #endif
@@ -37,7 +40,9 @@ namespace sparrow
 
     constexpr bool operator==(const days_time_interval& lhs, const days_time_interval& rhs)
     {
-        return lhs.days == rhs.days && lhs.time == rhs.time;
+        // Members are misaligned (packed): compare bytes rather than binding references to them.
+        using bytes = std::array<std::byte, sizeof(days_time_interval)>;
+        return std::bit_cast<bytes>(lhs) == std::bit_cast<bytes>(rhs);
     }
 
 #pragma pack(push, 1)
@@ -54,7 +59,8 @@ namespace sparrow
     constexpr bool
     operator==(const month_day_nanoseconds_interval& lhs, const month_day_nanoseconds_interval& rhs)
     {
-        return lhs.months == rhs.months && lhs.days == rhs.days && lhs.nanoseconds == rhs.nanoseconds;
+        using bytes = std::array<std::byte, sizeof(month_day_nanoseconds_interval)>;
+        return std::bit_cast<bytes>(lhs) == std::bit_cast<bytes>(rhs);
     }
 }
 
