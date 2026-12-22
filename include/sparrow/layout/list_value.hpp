@@ -169,6 +169,9 @@ namespace sparrow
          */
         list_value(const array* flat_array, size_type index_begin, size_type index_end);
 
+        /** Returns an owning copy of the elements of the list, keeping the child type. */
+        [[nodiscard]] array to_array() const;
+
         /**
          * @brief Gets the number of elements in the list.
          *

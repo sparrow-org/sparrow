@@ -16,6 +16,7 @@
 
 #include <cstddef>
 #include <cstring>
+#include <algorithm>
 #include <ranges>
 #include <unordered_map>
 
@@ -1005,7 +1006,7 @@ namespace sparrow
         using char_or_byte = typename inner_const_reference::value_type;
 
         auto data_ptr = this->get_arrow_proxy().buffers()[LENGTH_BUFFER_INDEX].template data<uint8_t>()
-                        + (i * DATA_BUFFER_SIZE);
+                        + ((this->get_arrow_proxy().offset() + i) * DATA_BUFFER_SIZE);
         const auto length = static_cast<std::size_t>(read_int32_unaligned(data_ptr));
 
         if (length <= SHORT_STRING_SIZE)
@@ -1070,7 +1071,10 @@ namespace sparrow
         const auto new_length = static_cast<std::size_t>(std::ranges::size(rhs));
 
         auto& length_buffer = this->get_arrow_proxy().get_array_private_data()->buffers()[LENGTH_BUFFER_INDEX];
-        auto view_ptr = length_buffer.data() + (index * DATA_BUFFER_SIZE);
+        const auto physical_index = this->get_arrow_proxy().offset() + index;
+        // Offsets of every view in the buffer move together, including those outside the slice.
+        const auto view_count = length_buffer.size() / DATA_BUFFER_SIZE;
+        auto view_ptr = length_buffer.data() + (physical_index * DATA_BUFFER_SIZE);
         const auto current_length = static_cast<std::size_t>(read_int32_unaligned(view_ptr));
 
         // Update the length in the view structure
@@ -1175,13 +1179,13 @@ namespace sparrow
                     // Update buffer offsets for all elements that come after this one
                     update_buffer_offsets_after(
                         length_buffer.data(),
-                        this->size(),
+                        view_count,
                         DATA_BUFFER_SIZE,
                         SHORT_STRING_SIZE,
                         BUFFER_OFFSET_OFFSET,
                         move_start - 1,  // offsets are compared with `>`: include the one at move_start
                         -static_cast<std::ptrdiff_t>(bytes_to_compact),
-                        index
+                        physical_index
                     );
 
                     // Update buffer sizes metadata
@@ -1222,13 +1226,13 @@ namespace sparrow
                     // Update buffer offsets for all elements that come after this one
                     update_buffer_offsets_after(
                         length_buffer.data(),
-                        this->size(),
+                        view_count,
                         DATA_BUFFER_SIZE,
                         SHORT_STRING_SIZE,
                         BUFFER_OFFSET_OFFSET,
                         move_start - 1,  // threshold is just before move_start
                         static_cast<std::ptrdiff_t>(expansion_bytes),
-                        index
+                        physical_index
                     );
                 }
                 else
@@ -1313,8 +1317,11 @@ namespace sparrow
             return value_begin() + insert_index;
         }
 
-        const auto insert_index = static_cast<size_t>(std::distance(value_cbegin(), pos));
-        const auto current_size = this->size();
+        const auto logical_index = static_cast<size_t>(std::distance(value_cbegin(), pos));
+        auto& proxy = this->get_arrow_proxy();
+        auto& buffers = proxy.get_array_private_data()->buffers();
+        const auto insert_index = proxy.offset() + logical_index;
+        const size_type current_size = buffers[LENGTH_BUFFER_INDEX].size() / DATA_BUFFER_SIZE;
         const auto new_size = current_size + count;
 
         // Calculate total additional variadic storage needed
@@ -1331,10 +1338,6 @@ namespace sparrow
                 additional_var_storage += length;
             }
         }
-
-        auto& proxy = this->get_arrow_proxy();
-        auto* private_data = proxy.get_array_private_data();
-        auto& buffers = private_data->buffers();
 
         const auto new_view_buffer_size = new_size * DATA_BUFFER_SIZE;
         buffers[LENGTH_BUFFER_INDEX].resize(new_view_buffer_size);
@@ -1360,25 +1363,6 @@ namespace sparrow
             const auto dst_offset = (insert_index + count) * DATA_BUFFER_SIZE;
 
             std::memmove(view_data + dst_offset, view_data + src_offset, bytes_to_move);
-
-            // Update buffer offsets for moved long strings
-            if (additional_var_storage > 0)
-            {
-                for (size_type i = insert_index + count; i < new_size; ++i)
-                {
-                    auto* view_ptr = view_data + (i * DATA_BUFFER_SIZE);
-                    std::int32_t length;
-                    std::memcpy(&length, view_ptr, sizeof(std::int32_t));
-
-                    if (static_cast<std::size_t>(length) > SHORT_STRING_SIZE)
-                    {
-                        std::int32_t current_offset;
-                        std::memcpy(&current_offset, view_ptr + BUFFER_OFFSET_OFFSET, sizeof(std::int32_t));
-                        current_offset += static_cast<std::int32_t>(additional_var_storage);
-                        std::memcpy(view_ptr + BUFFER_OFFSET_OFFSET, &current_offset, sizeof(std::int32_t));
-                    }
-                }
-            }
         }
 
         // Insert new view structures
@@ -1443,7 +1427,7 @@ namespace sparrow
         // Update buffers
         proxy.update_buffers();
 
-        return value_begin() + static_cast<difference_type>(insert_index);
+        return value_begin() + static_cast<difference_type>(logical_index);
     }
 
     template <std::ranges::sized_range T, class CR, typename Ext>
@@ -1451,28 +1435,28 @@ namespace sparrow
     variable_size_binary_view_array_impl<T, CR, Ext>::erase_values(const_value_iterator pos, size_type count)
         -> value_iterator
     {
-        const size_t erase_index = static_cast<size_t>(std::distance(value_cbegin(), pos));
-        const size_t current_size = this->size();
+        const size_t logical_index = static_cast<size_t>(std::distance(value_cbegin(), pos));
 
         // Validate bounds and handle zero count
-        if (erase_index + count > current_size)
+        if (logical_index + count > this->size())
         {
-            count = current_size - erase_index;
+            count = this->size() - logical_index;
         }
 
         if (count == 0)
         {
-            return value_begin() + static_cast<difference_type>(erase_index);
+            return value_begin() + static_cast<difference_type>(logical_index);
         }
 
+        auto& proxy = this->get_arrow_proxy();
+        auto& buffers = proxy.get_array_private_data()->buffers();
+        auto* view_data = buffers[LENGTH_BUFFER_INDEX].data();
+        const size_t erase_index = proxy.offset() + logical_index;
+        const size_t current_size = buffers[LENGTH_BUFFER_INDEX].size() / DATA_BUFFER_SIZE;
         const auto new_size = current_size - count;
 
         // Calculate how much variadic storage will be freed
         std::size_t freed_var_storage = 0;
-        auto& proxy = this->get_arrow_proxy();
-        auto* private_data = proxy.get_array_private_data();
-        auto& buffers = private_data->buffers();
-        auto* view_data = buffers[LENGTH_BUFFER_INDEX].data();
 
         // Calculate freed storage from elements being erased
         for (size_type i = erase_index; i < erase_index + count; ++i)
@@ -1508,54 +1492,10 @@ namespace sparrow
         if (freed_var_storage > 0)
         {
             auto& var_buffer = buffers[FIRST_VAR_DATA_BUFFER_INDEX];
-            std::size_t write_offset = 0;
-
-            // Create mapping of old offsets to new offsets
-            std::unordered_map<std::size_t, std::size_t> offset_mapping;
-            offset_mapping.reserve(current_size - count);
-
-            for (size_type i = 0; i < current_size; ++i)
-            {
-                if (i >= erase_index && i < erase_index + count)
-                {
-                    // Skip erased elements
-                    continue;
-                }
-
-                auto* view_ptr = view_data + (i * DATA_BUFFER_SIZE);
-                std::int32_t length;
-                std::memcpy(&length, view_ptr, sizeof(std::int32_t));
-                if (static_cast<std::size_t>(length) > SHORT_STRING_SIZE)
-                {
-                    std::int32_t old_offset_int32;
-                    std::memcpy(&old_offset_int32, view_ptr + BUFFER_OFFSET_OFFSET, sizeof(std::int32_t));
-                    const auto old_offset = static_cast<std::size_t>(old_offset_int32);
-
-                    // Record mapping for updating view structures later
-                    offset_mapping[old_offset] = write_offset;
-
-                    // Move data if needed
-                    if (write_offset != old_offset)
-                    {
-                        std::memmove(
-                            var_buffer.data() + write_offset,
-                            var_buffer.data() + old_offset,
-                            static_cast<std::size_t>(length)
-                        );
-                    }
-
-                    write_offset += static_cast<std::size_t>(length);
-                }
-            }
-
-            // Resize variadic buffer
-            var_buffer.resize(var_buffer.size() - freed_var_storage);
-
-            // Update buffer sizes metadata
-            auto& buffer_sizes = buffers[buffers.size() - 1];
-            update_buffer_sizes_metadata(buffer_sizes, static_cast<std::int64_t>(var_buffer.size()));
-
-            // Update view structure offsets
+            // assign() appends new long values at the end, so offsets are not ordered by element:
+            // move the surviving values in offset order to never overwrite one not yet moved.
+            std::vector<std::pair<std::int32_t, std::uint8_t*>> live;
+            live.reserve(new_size);
             for (size_type i = 0; i < current_size; ++i)
             {
                 if (i >= erase_index && i < erase_index + count)
@@ -1564,21 +1504,28 @@ namespace sparrow
                 }
 
                 auto* view_ptr = view_data + (i * DATA_BUFFER_SIZE);
-                std::int32_t length;
-                std::memcpy(&length, view_ptr, sizeof(std::int32_t));
-                if (static_cast<std::size_t>(length) > SHORT_STRING_SIZE)
+                if (static_cast<std::size_t>(read_int32_unaligned(view_ptr)) > SHORT_STRING_SIZE)
                 {
-                    std::int32_t old_offset_int32;
-                    std::memcpy(&old_offset_int32, view_ptr + BUFFER_OFFSET_OFFSET, sizeof(std::int32_t));
-                    const auto old_offset = static_cast<std::size_t>(old_offset_int32);
-                    auto it = offset_mapping.find(old_offset);
-                    if (it != offset_mapping.end())
-                    {
-                        const std::int32_t new_offset = static_cast<std::int32_t>(it->second);
-                        std::memcpy(view_ptr + BUFFER_OFFSET_OFFSET, &new_offset, sizeof(std::int32_t));
-                    }
+                    live.emplace_back(read_int32_unaligned(view_ptr + BUFFER_OFFSET_OFFSET), view_ptr);
                 }
             }
+            std::ranges::sort(live, {}, &std::pair<std::int32_t, std::uint8_t*>::first);
+
+            std::size_t write_offset = 0;
+            for (const auto& [old_offset, view_ptr] : live)
+            {
+                const auto length = static_cast<std::size_t>(read_int32_unaligned(view_ptr));
+                std::memmove(var_buffer.data() + write_offset, var_buffer.data() + old_offset, length);
+                write_int32_unaligned(view_ptr + BUFFER_OFFSET_OFFSET, static_cast<std::int32_t>(write_offset));
+                write_offset += length;
+            }
+
+            // Resize variadic buffer
+            var_buffer.resize(write_offset);
+
+            // Update buffer sizes metadata
+            auto& buffer_sizes = buffers[buffers.size() - 1];
+            update_buffer_sizes_metadata(buffer_sizes, static_cast<std::int64_t>(var_buffer.size()));
         }
 
         // Compact view buffer - move elements after erase range
@@ -1598,7 +1545,7 @@ namespace sparrow
         proxy.update_buffers();
 
         // Return iterator to element after last erased, or end if we erased to the end
-        return erase_index < new_size ? sparrow::next(value_begin(), erase_index) : value_end();
+        return logical_index + count < this->size() ? sparrow::next(value_begin(), logical_index) : value_end();
     }
 
 }

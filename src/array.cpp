@@ -405,8 +405,7 @@ namespace sparrow
                     }
                     else
                     {
-                        SPARROW_ASSERT_TRUE(false);
-                        return typed_value{};
+                        throw std::invalid_argument("array: value type does not match the array element type");
                     }
                 },
     #if SPARROW_GCC_11_2_WORKAROUND
@@ -415,6 +414,17 @@ namespace sparrow
                 value
     #endif
             );
+        }
+    }
+
+    namespace
+    {
+        void check_null_value(const array::value_type& value)
+        {
+            if (value.has_value())
+            {
+                throw std::invalid_argument("array: a null array can only hold null values");
+            }
         }
     }
 
@@ -569,6 +579,15 @@ namespace sparrow
                 {
                     wrapped_array.push_back(convert_to_typed<typed_value>(value));
                 }
+                else if constexpr (std::same_as<array_type, null_array>)
+                {
+                    check_null_value(value);
+                    wrapped_array.resize(wrapped_array.size() + 1);
+                }
+                else
+                {
+                    throw std::runtime_error("array::push_back: layout does not support appending");
+                }
             }
         );
     }
@@ -602,6 +621,18 @@ namespace sparrow
                                    })
                 {
                     wrapped_array.resize(new_length, convert_to_typed<typed_value>(value));
+                }
+                else if constexpr (std::same_as<array_type, null_array>)
+                {
+                    if (new_length > wrapped_array.size())
+                    {
+                        check_null_value(value);
+                    }
+                    wrapped_array.resize(new_length);
+                }
+                else
+                {
+                    throw std::runtime_error("array::resize: layout does not support resizing");
                 }
             }
         );

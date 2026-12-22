@@ -31,4 +31,16 @@ namespace sparrow
         m_value = static_cast<const array_type&>(*p_array).value(m_index);
         return *this;
     }
+
+    map_reference& map_reference::operator=(const map_reference& rhs)
+    {
+        // A null source has no entries to copy (its key type may not even match): the nullable
+        // wrapper around this reference only has to record the null.
+        if ((p_array != rhs.p_array || m_index != rhs.m_index)
+            && static_cast<const array_type&>(*rhs.p_array)[rhs.m_index].has_value())
+        {
+            operator=(rhs.m_value);
+        }
+        return *this;
+    }
 }

@@ -69,14 +69,7 @@ namespace sparrow
         map_reference& operator=(const map_value& value);
 
         /// Replaces the referenced element with the element referenced by \p rhs.
-        map_reference& operator=(const map_reference& rhs)
-        {
-            if (p_array != rhs.p_array || m_index != rhs.m_index)
-            {
-                operator=(rhs.m_value);
-            }
-            return *this;
-        }
+        map_reference& operator=(const map_reference& rhs);
 
         /// Replaces the referenced element with the element referenced by \p rhs.
         map_reference& operator=(map_reference&& rhs)
