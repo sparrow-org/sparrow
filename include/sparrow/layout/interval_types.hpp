@@ -14,10 +14,7 @@
 
 #pragma once
 
-#include <array>
-#include <bit>
 #include <chrono>
-#include <cstddef>
 #if __has_include(<format>)
 #    include <format>
 #endif
@@ -27,25 +24,19 @@
 namespace sparrow
 {
 
-// We pack the structures to ensure that they are the same size on all platforms
-#pragma pack(push, 1)
-
     struct days_time_interval
     {
         chrono::days days;
         std::chrono::duration<int32_t, std::milli> time;
     };
 
-#pragma pack(pop)
+    // Arrow layout: the members must stay contiguous.
+    static_assert(sizeof(days_time_interval) == 8);
 
     constexpr bool operator==(const days_time_interval& lhs, const days_time_interval& rhs)
     {
-        // Members are misaligned (packed): compare bytes rather than binding references to them.
-        using bytes = std::array<std::byte, sizeof(days_time_interval)>;
-        return std::bit_cast<bytes>(lhs) == std::bit_cast<bytes>(rhs);
+        return lhs.days == rhs.days && lhs.time == rhs.time;
     }
-
-#pragma pack(push, 1)
 
     struct month_day_nanoseconds_interval
     {
@@ -54,13 +45,13 @@ namespace sparrow
         std::chrono::duration<int64_t, std::nano> nanoseconds;
     };
 
-#pragma pack(pop)
+    // Arrow layout: the members must stay contiguous.
+    static_assert(sizeof(month_day_nanoseconds_interval) == 16);
 
     constexpr bool
     operator==(const month_day_nanoseconds_interval& lhs, const month_day_nanoseconds_interval& rhs)
     {
-        using bytes = std::array<std::byte, sizeof(month_day_nanoseconds_interval)>;
-        return std::bit_cast<bytes>(lhs) == std::bit_cast<bytes>(rhs);
+        return lhs.months == rhs.months && lhs.days == rhs.days && lhs.nanoseconds == rhs.nanoseconds;
     }
 }
 
