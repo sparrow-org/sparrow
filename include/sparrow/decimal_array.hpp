@@ -254,12 +254,6 @@ namespace sparrow
          */
         [[nodiscard]] constexpr inner_reference value_ref(size_type i);
 
-        // Pre-existing public mutable accessor, kept for backward compatibility.
-        [[nodiscard]] constexpr inner_reference value(size_type i)
-        {
-            return value_ref(i);
-        }
-
         /**
          * Gets a constant reference to the value at the specified index.
          *
