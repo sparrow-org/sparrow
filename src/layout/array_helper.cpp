@@ -53,7 +53,6 @@ namespace sparrow
         array array_make_from_element_impl(Value&& value)
         {
             using value_type = std::remove_cvref_t<Value>;
-            using value_base_type = typename value_type::base_type;
 
             auto visitor = []<typename T>(T&& typed_value) -> array
             {
@@ -167,18 +166,7 @@ namespace sparrow
                 }
             };
 
-#if SPARROW_GCC_11_2_WORKAROUND
-            if constexpr (std::is_lvalue_reference_v<Value>)
-            {
-                return std::visit(visitor, static_cast<const value_base_type&>(value));
-            }
-            else
-            {
-                return std::visit(visitor, static_cast<value_base_type&&>(std::move(value)));
-            }
-#else
             return std::visit(visitor, std::forward<Value>(value));
-#endif
         }
 
         template <class ARRAY>

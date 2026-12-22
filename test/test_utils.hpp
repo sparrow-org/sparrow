@@ -11,38 +11,6 @@
 namespace sparrow::test
 {
 
-#if SPARROW_GCC_11_2_WORKAROUND
-    template <class T, class = void>
-    struct has_base_type : std::false_type
-    {
-    };
-
-    template <class T>
-    struct has_base_type<T, std::void_t<typename T::base_type>> : std::true_type
-    {
-    };
-
-    template <class T>
-    constexpr decltype(auto) unwrap_gcc11_variant_base(const T& value)
-    {
-        if constexpr (has_base_type<T>::value)
-        {
-            if constexpr (std::derived_from<T, typename T::base_type>)
-            {
-                return unwrap_gcc11_variant_base(static_cast<const typename T::base_type&>(value));
-            }
-            else
-            {
-                return (value);
-            }
-        }
-        else
-        {
-            return (value);
-        }
-    }
-#endif
-
     template <class T>
     struct is_nullable_variant_like : std::false_type
     {
@@ -60,11 +28,7 @@ namespace sparrow::test
     auto visitable_nullable_variant(const V& value) -> typename std::remove_cvref_t<V>::base_type
     {
         using variant_type = std::remove_cvref_t<V>;
-#if SPARROW_GCC_11_2_WORKAROUND
-        return typename variant_type::base_type(unwrap_gcc11_variant_base(value));
-#else
         return typename variant_type::base_type(value);
-#endif
     }
 
     template <class V>
@@ -72,11 +36,7 @@ namespace sparrow::test
     auto visitable_nullable_variant(const V& value) -> array_traits::const_reference::base_type
     {
         const auto materialized = static_cast<array_traits::const_reference>(value);
-#if SPARROW_GCC_11_2_WORKAROUND
-        return array_traits::const_reference::base_type(unwrap_gcc11_variant_base(materialized));
-#else
         return array_traits::const_reference::base_type(materialized);
-#endif
     }
 
     template <class V>

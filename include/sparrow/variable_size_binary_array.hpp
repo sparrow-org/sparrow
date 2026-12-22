@@ -49,7 +49,7 @@ namespace sparrow
         template <>
         struct variable_size_binary_format<std::string, std::int32_t>
         {
-            [[nodiscard]] static SPARROW_CONSTEXPR_GCC_11 std::string format() noexcept
+            [[nodiscard]] static constexpr std::string format() noexcept
             {
                 return "u";
             }
@@ -58,7 +58,7 @@ namespace sparrow
         template <>
         struct variable_size_binary_format<std::string, std::int64_t>
         {
-            [[nodiscard]] static SPARROW_CONSTEXPR_GCC_11 std::string format() noexcept
+            [[nodiscard]] static constexpr std::string format() noexcept
             {
                 return "U";
             }
@@ -67,7 +67,7 @@ namespace sparrow
         template <>
         struct variable_size_binary_format<std::vector<byte_t>, std::int32_t>
         {
-            [[nodiscard]] static SPARROW_CONSTEXPR_GCC_11 std::string format() noexcept
+            [[nodiscard]] static constexpr std::string format() noexcept
             {
                 return "z";
             }
@@ -76,7 +76,7 @@ namespace sparrow
         template <>
         struct variable_size_binary_format<std::vector<byte_t>, std::int64_t>
         {
-            [[nodiscard]] static SPARROW_CONSTEXPR_GCC_11 std::string format() noexcept
+            [[nodiscard]] static constexpr std::string format() noexcept
             {
                 return "Z";
             }

@@ -912,7 +912,6 @@ namespace sparrow
     auto run_end_encoded_array::materialize_value(const const_reference& value) -> value_type
     {
         using return_type = value_type;
-        using const_reference_base_type = typename const_reference::base_type;
 
         return std::visit(
             [](const auto& typed_value) -> return_type
@@ -944,11 +943,7 @@ namespace sparrow
                     );
                 }
             },
-#if SPARROW_GCC_11_2_WORKAROUND
-            static_cast<const const_reference_base_type&>(value)
-#else
             value
-#endif
         );
     }
 
