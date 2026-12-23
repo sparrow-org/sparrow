@@ -580,6 +580,8 @@ namespace sparrow
         storage_type m_buffer;  ///< The underlying storage for bit data
         size_type m_size;       ///< The number of bits in the bitset
         size_type m_offset;     ///< The offset in bits from the start of the buffer
+        /// set_size() and set_offset() change which bits are counted without recounting them.
+        bool m_null_count_stale = false;
 
         friend class bitset_iterator<self_type, true>;   ///< Const iterator needs access to internals
         friend class bitset_iterator<self_type, false>;  ///< Mutable iterator needs access to internals
@@ -598,6 +600,7 @@ namespace sparrow
     constexpr void dynamic_bitset_base<B, NCP>::set_size(size_type new_size) noexcept
     {
         m_size = new_size;
+        m_null_count_stale = true;
     }
 
     template <typename B, null_count_policy NCP>
@@ -619,6 +622,7 @@ namespace sparrow
     constexpr void dynamic_bitset_base<B, NCP>::set_offset(size_type offset) noexcept
     {
         m_offset = offset;
+        m_null_count_stale = true;
     }
 
     template <typename B, null_count_policy NCP>
@@ -759,6 +763,7 @@ namespace sparrow
         swap(m_buffer, rhs.m_buffer);
         swap(m_size, rhs.m_size);
         swap(m_offset, rhs.m_offset);
+        swap(m_null_count_stale, rhs.m_null_count_stale);
         this->swap_null_count(rhs);
     }
 
@@ -974,6 +979,23 @@ namespace sparrow
         const size_type new_block_count = compute_block_count(n + m_offset);
         const block_type value = b ? block_type(~block_type(0)) : block_type(0);
 
+        // Count the nulls being dropped while their bits are still there.
+        [[maybe_unused]] size_type dropped_nulls = 0;
+        if constexpr (NCP::track_null_count)
+        {
+            if (n < old_size && data() != nullptr)
+            {
+                const size_type dropped = old_size - n;
+                dropped_nulls = dropped
+                                - static_cast<size_type>(count_non_null(
+                                    reinterpret_cast<const std::uint8_t*>(data()),
+                                    static_cast<std::size_t>(dropped),
+                                    buffer.size() * sizeof(block_type),
+                                    static_cast<std::size_t>(m_offset + n)
+                                ));
+            }
+        }
+
         if (new_block_count != old_block_count)
         {
             if (data() == nullptr)
@@ -1016,7 +1038,24 @@ namespace sparrow
 
         m_size = n;
         zero_unused_bits();
-        this->recompute_null_count(data(), m_size, buffer.size(), m_offset);
+        if constexpr (NCP::track_null_count)
+        {
+            // Update from the changed bits only: recounting would make every append O(size).
+            const size_type previous = this->null_count();
+            if (m_null_count_stale || previous > old_size)  // previous is -1 when unknown
+            {
+                this->recompute_null_count(data(), m_size, buffer.size(), m_offset);
+                m_null_count_stale = false;
+            }
+            else if (n > old_size)
+            {
+                this->set_null_count(previous + (b ? 0 : n - old_size));
+            }
+            else
+            {
+                this->set_null_count(previous - dropped_nulls);
+            }
+        }
     }
 
     template <typename B, null_count_policy NCP>
@@ -1052,6 +1091,13 @@ namespace sparrow
         {
             const size_type old_size = size();
             const size_type new_size = old_size + count;
+            [[maybe_unused]] size_type previous = 0;
+            [[maybe_unused]] bool recount = false;
+            if constexpr (NCP::track_null_count)
+            {
+                previous = this->null_count();
+                recount = m_null_count_stale || previous > old_size;
+            }
 
             resize(new_size);
 
@@ -1065,8 +1111,17 @@ namespace sparrow
             // Fill the inserted region with the specified value
             fill_bits(index + m_offset, count, value);
 
-            // Recompute null count after all bit manipulations are complete
-            this->recompute_null_count(data(), m_size, buffer().size(), m_offset);
+            if constexpr (NCP::track_null_count)
+            {
+                if (recount)
+                {
+                    this->recompute_null_count(data(), m_size, buffer().size(), m_offset);
+                }
+                else
+                {
+                    this->set_null_count(previous + (value ? 0 : count));
+                }
+            }
         }
 
         return iterator(this, index);
@@ -1100,6 +1155,13 @@ namespace sparrow
 
         const size_type old_size = size();
         const size_type new_size = old_size + count;
+        [[maybe_unused]] size_type previous = 0;
+        [[maybe_unused]] bool recount = false;
+        if constexpr (NCP::track_null_count)
+        {
+            previous = this->null_count();
+            recount = m_null_count_stale || previous > old_size;
+        }
 
         resize(new_size);
 
@@ -1111,13 +1173,25 @@ namespace sparrow
         }
 
         // Insert bits from the iterator range
+        [[maybe_unused]] size_type inserted_nulls = 0;
         for (size_type i = 0; i < count; ++i)
         {
-            set(index + i, *first++);
+            const bool bit = static_cast<bool>(*first++);
+            inserted_nulls += bit ? 0 : 1;
+            set(index + i, bit);
         }
 
-        // Recompute null count after all bit manipulations are complete
-        this->recompute_null_count(data(), m_size, buffer().size(), m_offset);
+        if constexpr (NCP::track_null_count)
+        {
+            if (recount)
+            {
+                this->recompute_null_count(data(), m_size, buffer().size(), m_offset);
+            }
+            else
+            {
+                this->set_null_count(previous + inserted_nulls);
+            }
+        }
 
         return iterator(this, index);
     }
