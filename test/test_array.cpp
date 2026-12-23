@@ -14,6 +14,7 @@
 
 #include <concepts>
 #include <cstdint>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -2390,5 +2391,56 @@ namespace sparrow
                 true
             ));
         }
+
+        TEST_CASE("dense union takes a map value, and rejected values leave nested arrays intact")
+        {
+            using value_type = array::value_type;
+            const auto make_map = [](std::int32_t key)
+            {
+                return array(map_array(
+                    array(primitive_array<std::int32_t>(std::vector<std::int32_t>{key, key + 1})),
+                    array(primitive_array<std::int32_t>(std::vector<std::int32_t>{3, 4})),
+                    map_array::offset_from_sizes(std::vector<std::size_t>{2})
+                ));
+            };
+
+            const array maps = make_map(1);
+            array unions(dense_union_array(
+                std::vector<array>{array(primitive_array<std::int32_t>(std::vector<std::int32_t>{10, 20}))},
+                dense_union_array::type_id_buffer_type{std::vector<std::uint8_t>{0, 0}},
+                dense_union_array::offset_buffer_type{std::vector<std::uint32_t>{0, 1}}
+            ));
+            unions[0] = value_type(maps[0]);
+            CHECK(std::as_const(unions)[0] == maps[0]);
+            CHECK_NULLABLE_VARIANT_EQ(unions[1], std::int32_t(20));
+
+            const value_type text{nullable<std::string>(std::string("x"))};
+            array target = make_map(7);
+            CHECK_THROWS(target[0] = text);
+            CHECK(target == make_map(7));
+
+            const auto make_list = []
+            {
+                return array(list_array(
+                    array(primitive_array<std::int16_t>(std::vector<std::int16_t>{1, 2, 3})),
+                    list_array::offset_from_sizes(std::vector<std::size_t>{2, 1}),
+                    true
+                ));
+            };
+            array list = make_list();
+            CHECK_THROWS(list[0] = text);
+            CHECK(list == make_list());
+        }
+
+#if defined(__cpp_lib_format)
+        TEST_CASE("an element reference formats like the element")
+        {
+            array ints(test::make_int_array({1, 2}));
+            CHECK_EQ(std::format("{}", ints[1]), std::format("{}", std::as_const(ints)[1]));
+            std::ostringstream os;
+            os << ints[1];
+            CHECK_EQ(os.str(), std::format("{}", std::as_const(ints)[1]));
+        }
+#endif
     }
 }
