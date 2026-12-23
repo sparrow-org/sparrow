@@ -422,6 +422,11 @@ namespace sparrow
          */
         constexpr void throw_if_sliced_for_mutation(const char* operation) const;
 
+        void throw_if_not_erasable() const
+        {
+            throw_if_sliced_for_mutation("list array erase");
+        }
+
         [[nodiscard]] constexpr value_iterator value_begin();
         [[nodiscard]] constexpr value_iterator value_end();
         [[nodiscard]] constexpr const_value_iterator value_cbegin() const;
@@ -1190,7 +1195,7 @@ namespace sparrow
         // on any difference, possibly after its caller has already started to mutate.
         [[nodiscard]] inline bool same_arrow_type(const arrow_proxy& lhs, const arrow_proxy& rhs)
         {
-            const auto extension_name = [](const arrow_proxy& proxy) -> std::string
+            const auto extension_name = [](const arrow_proxy& proxy) -> std::string_view
             {
                 if (const auto metadata = proxy.metadata())
                 {
@@ -1198,7 +1203,7 @@ namespace sparrow
                     {
                         if (key == "ARROW:extension:name")
                         {
-                            return std::string(value);
+                            return value;
                         }
                     }
                 }
@@ -1276,6 +1281,17 @@ namespace sparrow
     {
         DERIVED& derived = static_cast<DERIVED&>(*this);
         const auto idx = static_cast<size_type>(std::distance(this->value_cbegin(), pos));
+        if constexpr (std::forward_iterator<InputIt>)
+        {
+            // Check the whole range first: a rejected value must not leave the earlier ones behind.
+            for (auto it = first; it != last; ++it)
+            {
+                if (const list_value& value = *it; value.size() != 0)
+                {
+                    derived.check_value_type(value);
+                }
+            }
+        }
         size_type count = 0;
         for (auto it = first; it != last; ++it, ++count)
         {
@@ -1887,6 +1903,13 @@ namespace sparrow
             if (count == 0)
             {
                 return sparrow::next(this->value_begin(), static_cast<std::ptrdiff_t>(idx));
+            }
+            for (auto it = first; it != last; ++it)
+            {
+                if (const list_value& value = *it; value.size() != 0)
+                {
+                    this->check_value_type(value);
+                }
             }
             size_type inserted_count = 0;
             // Temporarily extend logical length once for the whole bulk insertion.

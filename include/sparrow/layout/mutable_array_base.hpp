@@ -14,8 +14,6 @@
 
 #pragma once
 
-#include <vector>
-
 #include "sparrow/layout/array_base.hpp"
 #include "sparrow/utils/mp_utils.hpp"
 #include "sparrow/utils/nullable.hpp"
@@ -400,23 +398,13 @@ namespace sparrow
         }
         const auto count = static_cast<size_t>(std::distance(first, last));
         auto& derived = this->derived_cast();
-        const auto first_bit = sparrow::next(this->bitmap_cbegin(), first_index);
-        std::vector<bool> erased;
-        erased.reserve(count);
-        for (auto it = first_bit; erased.size() < count; ++it)
+        // Layouts that can refuse an erasure say so before anything is modified.
+        if constexpr (requires { derived.throw_if_not_erasable(); })
         {
-            erased.push_back(static_cast<bool>(*it));
+            derived.throw_if_not_erasable();
         }
-        derived.erase_bitmap(first_bit, count);
-        try
-        {
-            derived.erase_values(sparrow::next(derived.value_cbegin(), first_index), count);
-        }
-        catch (...)
-        {
-            this->get_arrow_proxy().insert_bitmap(static_cast<size_type>(first_index), erased);
-            throw;
-        }
+        derived.erase_bitmap(sparrow::next(this->bitmap_cbegin(), first_index), count);
+        derived.erase_values(sparrow::next(derived.value_cbegin(), first_index), count);
         this->get_arrow_proxy().set_length(old_size - count);  // Must be done after modifying the bitmap and values
         return sparrow::next(begin(), first_index);
     }

@@ -20,6 +20,7 @@
 #include "sparrow/array.hpp"
 #include "sparrow/fixed_width_binary_array.hpp"
 #include "sparrow/list_array.hpp"
+#include "sparrow/run_end_encoded_array.hpp"
 #include "sparrow/primitive_array.hpp"
 #include "sparrow/struct_array.hpp"
 #include "sparrow/union_array.hpp"
@@ -1548,6 +1549,35 @@ namespace sparrow
             );
             CHECK_THROWS_AS(arr[0] = make_nullable(struct_value(other[0].value())), std::invalid_argument);
             CHECK_EQ(arr, original);
+        }
+
+        TEST_CASE("a rejected range or run changes nothing")
+        {
+            list_array arr = make_lists(int_child());
+            const list_array original = arr;
+            const array ints = int_child();
+            const array doubles(primitive_array<double>(std::vector<double>{1.5, 2.5}));
+            const std::vector<list_array::value_type> values{
+                make_nullable(list_value(&ints, 0, 1)),
+                make_nullable(list_value(&doubles, 0, 1))
+            };
+            CHECK_THROWS_AS(arr.insert(arr.cend(), values.begin(), values.end()), std::invalid_argument);
+            CHECK_EQ(arr, original);
+
+            const auto make_runs = [](array numbers)
+            {
+                std::vector<array> members;
+                members.push_back(std::move(numbers));
+                return run_end_encoded_array(
+                    array(primitive_array<std::int32_t>(std::vector<std::int32_t>{2, 3})),
+                    array(struct_array(std::move(members), true))
+                );
+            };
+            run_end_encoded_array runs = make_runs(int_child());
+            const run_end_encoded_array runs_before = runs;
+            const array other(struct_array(std::vector<array>{doubles}, true));
+            CHECK_THROWS_AS(runs[1] = run_end_encoded_array::value_type(other[0]), std::invalid_argument);
+            CHECK(runs == runs_before);
         }
 
         TEST_CASE("fixed size layouts reject other sizes")

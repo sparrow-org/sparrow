@@ -347,6 +347,22 @@ namespace sparrow
                     if constexpr (mpl::contains<mpl::rename<variant_type, mpl::typelist>, expected_type>())
                     {
                         accepts = std::holds_alternative<expected_type>(value_variant);
+                        if constexpr (std::same_as<destination_array_type, struct_array>)
+                        {
+                            const auto* expected = std::get_if<expected_type>(&value_variant);
+                            // A default struct value has no fields: its set_value fills them.
+                            if (expected == nullptr || !expected->has_value() || expected->get().size() == 0)
+                            {
+                                return;
+                            }
+                            const auto& children = detail::array_access::get_arrow_proxy(destination).children();
+                            accepts = expected->get().size() == children.size();
+                            for (std::size_t i = 0; accepts && i < children.size(); ++i)
+                            {
+                                const auto child = array_factory(children[i].view());
+                                accepts = element_assignment_accepts(make_array_view(*child), expected->get()[i]);
+                            }
+                        }
                         if constexpr (requires(const expected_type& expected) {
                                           destination_impl.check_value_type(expected.get());
                                       })
