@@ -16,6 +16,8 @@
 
 #include <cstddef>
 #include <cstring>
+#include <limits>
+#include <stdexcept>
 #include <algorithm>
 #include <ranges>
 #include <unordered_map>
@@ -1082,18 +1084,11 @@ namespace sparrow
 
         auto& buffers = proxy.get_array_private_data()->buffers();
         const std::size_t data_count = buffers.size() - (buffer_count - 1);
-        auto& views = buffers[LENGTH_BUFFER_INDEX];
-        const std::size_t view_count = views.size() / DATA_BUFFER_SIZE;
+        const std::size_t view_count = buffers[LENGTH_BUFFER_INDEX].size() / DATA_BUFFER_SIZE;
 
-        std::vector<std::uint8_t> data;
-        for (std::size_t i = 0; i < view_count; ++i)
+        // The data of a long view, or nullptr when it points outside its buffer.
+        const auto long_data = [&](const std::uint8_t* view_ptr, std::size_t length) -> const std::uint8_t*
         {
-            auto* view_ptr = views.data() + i * DATA_BUFFER_SIZE;
-            const auto length = static_cast<std::size_t>(read_int32_unaligned(view_ptr));
-            if (length <= SHORT_STRING_SIZE)
-            {
-                continue;
-            }
             const auto buffer_index = static_cast<std::size_t>(
                 read_int32_unaligned(view_ptr + BUFFER_INDEX_OFFSET)
             );
@@ -1101,22 +1096,55 @@ namespace sparrow
             if (buffer_index >= data_count
                 || offset + length > buffers[FIRST_VAR_DATA_BUFFER_INDEX + buffer_index].size())
             {
+                return nullptr;
+            }
+            return buffers[FIRST_VAR_DATA_BUFFER_INDEX + buffer_index].data() + offset;
+        };
+
+        std::size_t total = 0;
+        for (std::size_t i = 0; i < view_count; ++i)
+        {
+            const auto* view_ptr = buffers[LENGTH_BUFFER_INDEX].data() + i * DATA_BUFFER_SIZE;
+            const auto length = static_cast<std::size_t>(read_int32_unaligned(view_ptr));
+            if (length > SHORT_STRING_SIZE && long_data(view_ptr, length) != nullptr)
+            {
+                total += length;
+            }
+        }
+        if (total > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()))
+        {
+            throw std::length_error("view array: the values do not fit in a single data buffer");
+        }
+
+        // Everything that may throw comes before the views are rewritten.
+        u8_buffer<std::uint8_t> merged(total);
+        u8_buffer<std::int64_t> sizes(1);
+        sizes[0] = static_cast<std::int64_t>(total);
+        std::vector<buffer<std::uint8_t>> retired;
+        retired.reserve(data_count + 1);
+        buffers.reserve(buffer_count);
+
+        std::size_t write_offset = 0;
+        for (std::size_t i = 0; i < view_count; ++i)
+        {
+            auto* view_ptr = buffers[LENGTH_BUFFER_INDEX].data() + i * DATA_BUFFER_SIZE;
+            const auto length = static_cast<std::size_t>(read_int32_unaligned(view_ptr));
+            if (length <= SHORT_STRING_SIZE)
+            {
+                continue;
+            }
+            const auto* source = long_data(view_ptr, length);
+            if (source == nullptr)
+            {
                 std::fill_n(view_ptr, DATA_BUFFER_SIZE, std::uint8_t{0});
                 continue;
             }
-            const auto* source = buffers[FIRST_VAR_DATA_BUFFER_INDEX + buffer_index].data() + offset;
+            std::memcpy(merged.data() + write_offset, source, length);
             write_int32_unaligned(view_ptr + BUFFER_INDEX_OFFSET, std::int32_t{0});
-            write_int32_unaligned(view_ptr + BUFFER_OFFSET_OFFSET, static_cast<std::int32_t>(data.size()));
-            data.insert(data.end(), source, source + length);
+            write_int32_unaligned(view_ptr + BUFFER_OFFSET_OFFSET, static_cast<std::int32_t>(write_offset));
+            write_offset += length;
         }
 
-        u8_buffer<std::uint8_t> merged(data.size());
-        std::ranges::copy(data, merged.data());
-        u8_buffer<std::int64_t> sizes(1);
-        sizes[0] = static_cast<std::int64_t>(data.size());
-
-        std::vector<buffer<std::uint8_t>> retired;
-        retired.reserve(data_count + 1);
         std::ranges::move(buffers | std::views::drop(FIRST_VAR_DATA_BUFFER_INDEX), std::back_inserter(retired));
         buffers.resize(FIRST_VAR_DATA_BUFFER_INDEX);
         buffers.push_back(std::move(merged).extract_storage());
