@@ -486,6 +486,14 @@ namespace sparrow
             requires mpl::convertible_ranges<U, T>
         constexpr void assign(U&& rhs, size_type index);
 
+        /**
+         * Gathers the long values into a single variadic data buffer, the only layout the
+         * mutation methods handle. Views pointing outside their buffer, as null slots may, are cleared.
+         *
+         * @return The replaced buffers, to be kept alive while the values to write are still read.
+         */
+        [[nodiscard]] std::vector<buffer<std::uint8_t>> consolidate_data_buffers();
+
         // Modifiers
 
         /**
@@ -1063,12 +1071,70 @@ namespace sparrow
     }
 
     template <std::ranges::sized_range T, class CR, typename Ext>
+    std::vector<buffer<std::uint8_t>>
+    variable_size_binary_view_array_impl<T, CR, Ext>::consolidate_data_buffers()
+    {
+        auto& proxy = this->get_arrow_proxy();
+        // Validity, views, one data buffer and the data buffer sizes.
+        static constexpr std::size_t buffer_count = 4;
+        if (proxy.n_buffers() == buffer_count)
+        {
+            return {};
+        }
+
+        auto& buffers = proxy.get_array_private_data()->buffers();
+        const std::size_t data_count = buffers.size() - (buffer_count - 1);
+        auto& views = buffers[LENGTH_BUFFER_INDEX];
+        const std::size_t view_count = views.size() / DATA_BUFFER_SIZE;
+
+        std::vector<std::uint8_t> data;
+        for (std::size_t i = 0; i < view_count; ++i)
+        {
+            auto* view_ptr = views.data() + i * DATA_BUFFER_SIZE;
+            const auto length = static_cast<std::size_t>(read_int32_unaligned(view_ptr));
+            if (length <= SHORT_STRING_SIZE)
+            {
+                continue;
+            }
+            const auto buffer_index = static_cast<std::size_t>(
+                read_int32_unaligned(view_ptr + BUFFER_INDEX_OFFSET)
+            );
+            const auto offset = static_cast<std::size_t>(read_int32_unaligned(view_ptr + BUFFER_OFFSET_OFFSET));
+            if (buffer_index >= data_count
+                || offset + length > buffers[FIRST_VAR_DATA_BUFFER_INDEX + buffer_index].size())
+            {
+                std::fill_n(view_ptr, DATA_BUFFER_SIZE, std::uint8_t{0});
+                continue;
+            }
+            const auto* source = buffers[FIRST_VAR_DATA_BUFFER_INDEX + buffer_index].data() + offset;
+            write_int32_unaligned(view_ptr + BUFFER_INDEX_OFFSET, std::int32_t{0});
+            write_int32_unaligned(view_ptr + BUFFER_OFFSET_OFFSET, static_cast<std::int32_t>(data.size()));
+            data.insert(data.end(), source, source + length);
+        }
+
+        u8_buffer<std::uint8_t> merged(data.size());
+        std::ranges::copy(data, merged.data());
+        u8_buffer<std::int64_t> sizes(1);
+        sizes[0] = static_cast<std::int64_t>(data.size());
+
+        std::vector<buffer<std::uint8_t>> retired;
+        retired.reserve(data_count + 1);
+        std::ranges::move(buffers | std::views::drop(FIRST_VAR_DATA_BUFFER_INDEX), std::back_inserter(retired));
+        buffers.resize(FIRST_VAR_DATA_BUFFER_INDEX);
+        buffers.push_back(std::move(merged).extract_storage());
+        buffers.push_back(std::move(sizes).extract_storage());
+        proxy.set_n_buffers(buffer_count);
+        return retired;
+    }
+
+    template <std::ranges::sized_range T, class CR, typename Ext>
     template <std::ranges::sized_range U>
         requires mpl::convertible_ranges<U, T>
     constexpr void variable_size_binary_view_array_impl<T, CR, Ext>::assign(U&& rhs, size_type index)
     {
         SPARROW_ASSERT_TRUE(index < this->size());
         const auto new_length = static_cast<std::size_t>(std::ranges::size(rhs));
+        [[maybe_unused]] const auto retired_buffers = consolidate_data_buffers();
 
         auto& length_buffer = this->get_arrow_proxy().get_array_private_data()->buffers()[LENGTH_BUFFER_INDEX];
         const auto physical_index = this->get_arrow_proxy().offset() + index;
@@ -1319,6 +1385,7 @@ namespace sparrow
 
         const auto logical_index = static_cast<size_t>(std::distance(value_cbegin(), pos));
         auto& proxy = this->get_arrow_proxy();
+        [[maybe_unused]] const auto retired_buffers = consolidate_data_buffers();
         auto& buffers = proxy.get_array_private_data()->buffers();
         const auto insert_index = proxy.offset() + logical_index;
         const size_type current_size = buffers[LENGTH_BUFFER_INDEX].size() / DATA_BUFFER_SIZE;
@@ -1449,6 +1516,7 @@ namespace sparrow
         }
 
         auto& proxy = this->get_arrow_proxy();
+        [[maybe_unused]] const auto retired_buffers = consolidate_data_buffers();
         auto& buffers = proxy.get_array_private_data()->buffers();
         auto* view_data = buffers[LENGTH_BUFFER_INDEX].data();
         const size_t erase_index = proxy.offset() + logical_index;

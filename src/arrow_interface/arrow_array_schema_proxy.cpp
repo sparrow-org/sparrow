@@ -478,6 +478,14 @@ namespace sparrow
         array_without_sanitize().n_buffers = static_cast<int64_t>(n_buffers);
         arrow_array_private_data* private_data = get_array_private_data();
         private_data->resize_buffers(n_buffers);
+        // The mutable bitmap points to the first buffer object, which growing the list may have moved.
+        if (m_null_bitmap.has_value() && n_buffers > bitmap_buffer_index)
+        {
+            const auto size = m_null_bitmap->size();
+            const auto offset = static_cast<size_t>(m_null_bitmap->offset());
+            const auto null_count = m_null_bitmap->null_count();
+            m_null_bitmap.emplace(&private_data->buffers()[bitmap_buffer_index], size, offset, null_count);
+        }
         update_buffers();
     }
 
