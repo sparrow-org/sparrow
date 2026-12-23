@@ -423,7 +423,7 @@ namespace sparrow
          *
          * @note Internal assertion: SPARROW_ASSERT_TRUE(i < size())
          */
-        [[nodiscard]] constexpr inner_reference value(size_type i);
+        [[nodiscard]] constexpr inner_reference value_ref(size_type i);
 
         /**
          * @brief Gets const reference to element at specified index.
@@ -441,6 +441,17 @@ namespace sparrow
          *   - SPARROW_ASSERT_TRUE(offset_end >= 0)
          */
         [[nodiscard]] constexpr inner_const_reference value(size_type i) const;
+
+        /**
+         * @brief Checks whether the element at the given position is valid.
+         *
+         * @param i Index of the element to check
+         * @return true if the element holds a value, false if it is null
+         *
+         * @pre i must be < size()
+         * @post Return value equals <tt>(*this)[i].has_value()</tt>
+         */
+        using base_type::has_value;
 
         /**
          * @brief Creates offset buffer from a range of sizes.
@@ -1312,7 +1323,7 @@ namespace sparrow
     }
 
     template <std::ranges::sized_range T, class CR, layout_offset OT, typename Ext>
-    constexpr auto variable_size_binary_array_impl<T, CR, OT, Ext>::value(size_type i) -> inner_reference
+    constexpr auto variable_size_binary_array_impl<T, CR, OT, Ext>::value_ref(size_type i) -> inner_reference
     {
         SPARROW_ASSERT_TRUE(i < size());
         return inner_reference(this, i);

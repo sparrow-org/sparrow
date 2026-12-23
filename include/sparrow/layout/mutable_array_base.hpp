@@ -179,8 +179,7 @@ namespace sparrow
         constexpr mutable_array_base(mutable_array_base&&) noexcept = default;
         constexpr mutable_array_base& operator=(mutable_array_base&&) noexcept = default;
 
-        [[nodiscard]] constexpr bitmap_reference has_value(size_type i);
-        using base_type::has_value;
+        [[nodiscard]] constexpr bitmap_reference has_value_ref(size_type i);
 
         [[nodiscard]] constexpr bitmap_iterator bitmap_begin();
         [[nodiscard]] constexpr bitmap_iterator bitmap_end();
@@ -229,11 +228,11 @@ namespace sparrow
     {
         SPARROW_ASSERT_TRUE(i < this->size());
         auto& derived_cast = this->derived_cast();
-        return reference(inner_reference(derived_cast.value(i)), derived_cast.has_value(i));
+        return reference(inner_reference(derived_cast.value_ref(i)), derived_cast.has_value_ref(i));
     }
 
     template <class D>
-    constexpr auto mutable_array_base<D>::has_value(size_type i) -> bitmap_reference
+    constexpr auto mutable_array_base<D>::has_value_ref(size_type i) -> bitmap_reference
     {
         SPARROW_ASSERT_TRUE(i < this->size());
         return *sparrow::next(bitmap_begin(), i);

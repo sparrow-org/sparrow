@@ -261,13 +261,13 @@ namespace sparrow
 
                 using bytes_type = std::vector<byte_t>;
                 bytes_type word61 = {byte_t(14), byte_t(15)};
-                array.value(6) = word61;
+                array.value_ref(6) = word61;
                 CHECK_EQ(array.value(6), word61);
                 CHECK_EQ(array.value(7), words[m_offset + 7]);
                 CHECK_EQ(array.value(8), words[m_offset + 8]);
 
                 bytes_type word62 = {byte_t(17)};
-                array.value(6) = word62;
+                array.value_ref(6) = word62;
                 CHECK_EQ(array.value(6), word62);
                 CHECK_EQ(array.value(7), words[m_offset + 7]);
                 CHECK_EQ(array.value(8), words[m_offset + 8]);

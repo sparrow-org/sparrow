@@ -99,7 +99,7 @@ namespace sparrow
         );
     }
 
-    auto struct_array::value(size_type i) -> inner_reference
+    auto struct_array::value_ref(size_type i) -> inner_reference
     {
         return struct_reference{this, i};
     }

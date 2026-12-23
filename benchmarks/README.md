@@ -24,8 +24,20 @@ The benchmarks use [Google Benchmark](https://github.com/google/benchmark) to me
 - `BM_IteratorAccess_Primitive<T>`: Tests the same sweep through the iterator path
 - `BM_HasValueOnly_Primitive<T>`: Tests the validity bitmap path only
 - `BM_GetOnly_Primitive<T>`: Tests value extraction only, without validity checks
+- `BM_ValueAccessor_Primitive<T>`: Tests the `value(i)`/`has_value(i)` accessors, which skip the nullable proxy
 - `BM_IndexAccess_TypeErased`: Tests `operator[]` sweeps on a type-erased `sparrow::array`
 - `BM_IndexAccess_<Layout>`: Tests `operator[]` sweeps on each layout (`String`, `StringView`, `Bool`, `FixedWidthBinary`, `List`, `Struct`, `Map`, `Decimal`, `Timestamp`, `Dictionary`)
+- `BM_CheckedAccess_Primitive`, `BM_CheckedAccess_ValueView`: Matched `int32` value sums with 0%, 10%, 50%, and 100% pseudo-random nulls. These consume payloads, not just validity bits.
+
+Const `operator[]` checks bounds once and reads boolean validity directly; writable access keeps its bitmap proxy.
+
+Profile only the matching null density, not the full benchmark suite:
+
+```bash
+perf stat -e cycles:u,instructions:u,branches:u,branch-misses:u -- \
+    ./sparrow_benchmarks --benchmark_filter='BM_CheckedAccess_.*/32768/10$' \
+    --benchmark_min_time=0.1s
+```
 
 ### Iteration Benchmarks
 - `BM_PrimitiveArray_IteratorTraversal`: Tests iteration using iterators

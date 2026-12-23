@@ -397,7 +397,7 @@ namespace sparrow
          *
          * @note Internal assertion: SPARROW_ASSERT_TRUE(i < this->size())
          */
-        [[nodiscard]] constexpr inner_reference value(size_type i);
+        [[nodiscard]] constexpr inner_reference value_ref(size_type i);
 
         /**
          * @brief Gets const reference to timestamp at specified index.
@@ -412,6 +412,17 @@ namespace sparrow
          * @note Internal assertion: SPARROW_ASSERT_TRUE(i < this->size())
          */
         [[nodiscard]] constexpr inner_const_reference value(size_type i) const;
+
+        /**
+         * @brief Checks whether the element at the given position is valid.
+         *
+         * @param i Index of the element to check
+         * @return true if the element holds a value, false if it is null
+         *
+         * @pre i must be < size()
+         * @post Return value equals <tt>(*this)[i].has_value()</tt>
+         */
+        using base_type::has_value;
 
         /**
          * @brief Gets iterator to beginning of value range.
@@ -1096,18 +1107,18 @@ namespace sparrow
     constexpr void timestamp_array<T>::assign(const T& rhs, size_type index)
     {
         SPARROW_ASSERT_TRUE(index < this->size());
-        m_data_access.value(index) = extract_duration(rhs);
+        m_data_access.value_ref(index) = extract_duration(rhs);
     }
 
     template <timestamp_type T>
     constexpr void timestamp_array<T>::assign(T&& rhs, size_type index)
     {
         SPARROW_ASSERT_TRUE(index < this->size());
-        m_data_access.value(index) = extract_duration(rhs);
+        m_data_access.value_ref(index) = extract_duration(rhs);
     }
 
     template <timestamp_type T>
-    constexpr auto timestamp_array<T>::value(size_type i) -> inner_reference
+    constexpr auto timestamp_array<T>::value_ref(size_type i) -> inner_reference
     {
         SPARROW_ASSERT_TRUE(i < this->size());
         return inner_reference(this, i);

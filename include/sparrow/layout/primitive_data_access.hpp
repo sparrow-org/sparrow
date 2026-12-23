@@ -96,7 +96,7 @@ namespace sparrow
             [[nodiscard]] constexpr inner_pointer data();
             [[nodiscard]] constexpr inner_const_pointer data() const;
 
-            [[nodiscard]] constexpr inner_reference value(size_t i);
+            [[nodiscard]] constexpr inner_reference value_ref(size_t i);
             [[nodiscard]] constexpr inner_const_reference value(size_t i) const;
 
             [[nodiscard]] constexpr value_iterator value_begin();
@@ -160,7 +160,7 @@ namespace sparrow
             primitive_data_access(primitive_data_access&&) = delete;
             primitive_data_access& operator=(primitive_data_access&&) = delete;
 
-            [[nodiscard]] inner_reference value(size_t i);
+            [[nodiscard]] inner_reference value_ref(size_t i);
             [[nodiscard]] inner_const_reference value(size_t i) const;
 
             [[nodiscard]] value_iterator value_begin();
@@ -250,9 +250,8 @@ namespace sparrow
         }
 
         template <trivial_copyable_type T, trivial_copyable_type T2>
-        [[nodiscard]] constexpr auto primitive_data_access<T, T2>::value(size_t i) -> inner_reference
+        [[nodiscard]] constexpr auto primitive_data_access<T, T2>::value_ref(size_t i) -> inner_reference
         {
-            SPARROW_ASSERT_TRUE(i < get_proxy().length());
             return data()[i];
         }
 
@@ -260,7 +259,6 @@ namespace sparrow
         [[nodiscard]] constexpr auto primitive_data_access<T, T2>::value(size_t i) const
             -> inner_const_reference
         {
-            SPARROW_ASSERT_TRUE(i < get_proxy().length());
             return data()[i];
         }
 
@@ -430,7 +428,7 @@ namespace sparrow
         {
         }
 
-        [[nodiscard]] inline auto primitive_data_access<bool>::value(size_t i) -> inner_reference
+        [[nodiscard]] inline auto primitive_data_access<bool>::value_ref(size_t i) -> inner_reference
         {
             return m_view[get_offset(i)];
         }

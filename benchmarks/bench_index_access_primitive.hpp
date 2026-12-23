@@ -132,6 +132,35 @@ namespace sparrow::benchmark
 
         state.SetItemsProcessed(static_cast<int64_t>(state.iterations() * n));
     }
+
+    // Direct value/has_value accessors: no nullable proxy is built per element.
+    template <typename T>
+    static void BM_ValueAccessor_Primitive(::benchmark::State& state)
+    {
+        const auto n = static_cast<std::size_t>(state.range(0));
+        const std::vector<T> data(n, T{});
+        primitive_array<T> array(data);
+        const std::size_t length = n;
+
+        for (auto _ : state)
+        {
+            T sum{};
+            for (std::size_t i = 0; i < length; ++i)
+            {
+                if constexpr (std::is_same_v<T, bool>)
+                {
+                    sum += array.has_value(i) ? array.value(i) : false;
+                }
+                else
+                {
+                    sum += array.has_value(i) ? array.value(i) : T{};
+                }
+            }
+            ::benchmark::DoNotOptimize(sum);
+        }
+
+        state.SetItemsProcessed(static_cast<int64_t>(state.iterations() * n));
+    }
 }
 
 #define REGISTER_INDEX_ACCESS(TYPE)                       \
@@ -148,6 +177,10 @@ namespace sparrow::benchmark
         ->Range(1000, 1000000)                            \
         ->Unit(::benchmark::kNanosecond);                 \
     BENCHMARK_TEMPLATE(BM_GetOnly_Primitive, TYPE)        \
+        ->RangeMultiplier(10)                             \
+        ->Range(1000, 1000000)                            \
+        ->Unit(::benchmark::kNanosecond);                 \
+    BENCHMARK_TEMPLATE(BM_ValueAccessor_Primitive, TYPE)  \
         ->RangeMultiplier(10)                             \
         ->Range(1000, 1000000)                            \
         ->Unit(::benchmark::kNanosecond);

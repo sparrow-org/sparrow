@@ -255,6 +255,30 @@ namespace sparrow
          */
         constexpr primitive_array_impl& operator=(primitive_array_impl&&) noexcept;
 
+        /**
+         * @brief Gets the raw value stored at the given position, without checking validity.
+         *
+         * @param i Index of the element to access
+         * @return Const reference to the stored value
+         *
+         * @pre i must be < size()
+         * @post Does not build the nullable proxy returned by \ref operator[]
+         * @post Reading a null element produces an unspecified value
+         * @note The mutable overload is not public: see value_ref.
+         */
+        using access_class_type::value;
+
+        /**
+         * @brief Checks whether the element at the given position is valid.
+         *
+         * @param i Index of the element to check
+         * @return true if the element holds a value, false if it is null
+         *
+         * @pre i must be < size()
+         * @post Return value equals <tt>(*this)[i].has_value()</tt>
+         */
+        using base_type::has_value;
+
     private:
 
         /**
@@ -456,7 +480,7 @@ namespace sparrow
             std::optional<METADATA_RANGE> metadata = std::nullopt
         );
 
-        using access_class_type::value;
+        using access_class_type::value_ref;
         using access_class_type::value_begin;
         using access_class_type::value_cbegin;
         using access_class_type::value_cend;

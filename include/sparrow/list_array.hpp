@@ -371,6 +371,41 @@ namespace sparrow
         constexpr list_array_crtp_base(self_type&&) noexcept = default;
         constexpr list_array_crtp_base& operator=(self_type&&) noexcept = default;
 
+    public:
+
+        /**
+         * @brief Gets mutable reference to the element at the given position.
+         *
+         * @param i Index of the element to access
+         * @return Mutable reference to the stored element
+         *
+         * @pre i must be < size()
+         * @post Does not build the nullable proxy returned by \ref operator[]
+         */
+        [[nodiscard]] constexpr inner_reference value_ref(size_type i);
+
+        /**
+         * @brief Gets const reference to the element at the given position.
+         *
+         * @param i Index of the element to access
+         * @return Const reference to the stored element
+         *
+         * @pre i must be < size()
+         * @post Does not build the nullable proxy returned by operator[]
+         */
+        [[nodiscard]] constexpr inner_const_reference value(size_type i) const;
+
+        /**
+         * @brief Checks whether the element at the given position is valid.
+         *
+         * @param i Index of the element to check
+         * @return true if the element holds a value, false if it is null
+         *
+         * @pre i must be < size()
+         * @post Return value equals <tt>(*this)[i].has_value()</tt>
+         */
+        using base_type::has_value;
+
     protected:
 
         /**
@@ -409,9 +444,6 @@ namespace sparrow
         template <std::input_iterator InputIt>
             requires std::convertible_to<typename std::iterator_traits<InputIt>::value_type, list_value>
         constexpr value_iterator insert_values(const_value_iterator pos, InputIt first, InputIt last);
-
-        [[nodiscard]] constexpr inner_reference value(size_type i);
-        [[nodiscard]] constexpr inner_const_reference value(size_type i) const;
 
         [[nodiscard]] array make_flat_array();
 
@@ -1095,7 +1127,7 @@ namespace sparrow
     }
 
     template <class DERIVED>
-    constexpr auto list_array_crtp_base<DERIVED>::value(size_type i) -> inner_reference
+    constexpr auto list_array_crtp_base<DERIVED>::value_ref(size_type i) -> inner_reference
     {
         return inner_reference(&this->derived_cast(), i);
     }

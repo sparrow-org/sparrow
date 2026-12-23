@@ -331,11 +331,11 @@ namespace sparrow
                 CHECK_EQ(array.value(7), "code");
                 CHECK_EQ(array.value(8), "now");
 
-                array.value(6) = "fabulous";
+                array.value_ref(6) = "fabulous";
                 CHECK_EQ(array.value(6), "fabulous");
                 CHECK_EQ(array.value(7), "code");
                 CHECK_EQ(array.value(8), "now");
-                array.value(6) = "!";
+                array.value_ref(6) = "!";
                 CHECK_EQ(array.value(6), "!");
                 CHECK_EQ(array.value(7), "code");
                 CHECK_EQ(array.value(8), "now");

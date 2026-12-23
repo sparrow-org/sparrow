@@ -25,6 +25,7 @@
 #include "sparrow/buffer/dynamic_bitset/non_owning_dynamic_bitset.hpp"
 #include "sparrow/layout/array_access.hpp"
 #include "sparrow/layout/layout_iterator.hpp"
+#include "sparrow/utils/bit.hpp"
 #include "sparrow/utils/crtp_base.hpp"
 #include "sparrow/utils/iterator.hpp"
 #include "sparrow/utils/nullable.hpp"
@@ -234,6 +235,18 @@ namespace sparrow
          * @note Internal assertion: SPARROW_ASSERT_TRUE(i < derived_cast.size())
          */
         [[nodiscard]] constexpr const_reference operator[](size_type i) const;
+
+        /**
+         * @brief Checks whether the element at the given position is valid.
+         *
+         * @param i Index of the element to check
+         * @return true if the element holds a value, false if it is null
+         *
+         * @pre i must be < size()
+         * @post Return value equals <tt>(*this)[i].has_value()</tt>
+         * @post Does not build the nullable proxy returned by \ref operator[]
+         */
+        [[nodiscard]] constexpr bitmap_const_reference has_value(size_type i) const;
 
         /**
          * @brief Gets reference to the first element.
@@ -463,20 +476,6 @@ namespace sparrow
         [[nodiscard]] constexpr const arrow_proxy& get_arrow_proxy() const noexcept;
 
         /**
-         * @brief Checks if element at index i has a valid value.
-         *
-         * @param i Index of element to check
-         * @return Reference to validity flag for element i
-         *
-         * @pre i must be < size()
-         * @post Returns reference to validity bit for element i
-         * @post true indicates valid element, false indicates null
-         *
-         * @note Internal assertion: SPARROW_ASSERT_TRUE(i < size())
-         */
-        constexpr bitmap_const_reference has_value(size_type i) const;
-
-        /**
          * @brief Gets bitmap iterator to the beginning.
          *
          * @return Iterator to first validity bit
@@ -687,7 +686,16 @@ namespace sparrow
     constexpr auto array_crtp_base<D>::has_value(size_type i) const -> bitmap_const_reference
     {
         SPARROW_ASSERT_TRUE(i < size());
-        return *sparrow::next(bitmap_begin(), i);
+        // Decode directly: dynamic_bitset::test re-checks bounds and buffer size on every
+        // call, which costs ~4x in scalar sweeps (see PR benchmarks).
+        const std::optional<const_bitmap_type>& bits = get_arrow_proxy().const_bitmap();
+        // No view, or a view over a null buffer, means "no validity information":
+        // that is a non-nullable array, so every element is valid.
+        if (!bits.has_value() || bits->data() == nullptr)
+        {
+            return true;
+        }
+        return is_bit_set(bits->data(), bits->offset() + i);
     }
 
     template <class D>

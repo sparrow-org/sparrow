@@ -445,7 +445,7 @@ namespace sparrow
          * @post For short strings, view points to inline data
          * @post For long strings, view points to data in variadic buffer
          */
-        [[nodiscard]] constexpr inner_reference value(size_type i);
+        [[nodiscard]] constexpr inner_reference value_ref(size_type i);
 
         /**
          * @brief Gets const reference to element at specified index.
@@ -986,7 +986,7 @@ namespace sparrow
     }
 
     template <std::ranges::sized_range T, class CR, typename Ext>
-    constexpr auto variable_size_binary_view_array_impl<T, CR, Ext>::value(size_type i) -> inner_reference
+    constexpr auto variable_size_binary_view_array_impl<T, CR, Ext>::value_ref(size_type i) -> inner_reference
     {
         return static_cast<const self_type*>(this)->value(i);
     }
