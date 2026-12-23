@@ -212,11 +212,11 @@ namespace sparrow
             SUBCASE("assign with same scale")
             {
                 decimal_array<decimal<INTEGER_TYPE>> array{values, bitmaps, precision, scale};
-                array.value(0) = decimal<INTEGER_TYPE>(INTEGER_TYPE(12), scale);
+                array.value_ref(0) = decimal<INTEGER_TYPE>(INTEGER_TYPE(12), scale);
                 CHECK_EQ(array.value(0).storage(), INTEGER_TYPE(12));
                 CHECK_EQ(array.value(0).scale(), scale);
 
-                array.value(1) = decimal<INTEGER_TYPE>(INTEGER_TYPE(-12), scale);
+                array.value_ref(1) = decimal<INTEGER_TYPE>(INTEGER_TYPE(-12), scale);
                 CHECK_EQ(array.value(1).storage(), INTEGER_TYPE(-12));
                 CHECK_EQ(array.value(1).scale(), scale);
             }
@@ -225,11 +225,11 @@ namespace sparrow
             {
                 constexpr int new_scale = scale + 2;
                 decimal_array<decimal<INTEGER_TYPE>> array{values, bitmaps, precision, new_scale};
-                array.value(0) = decimal<INTEGER_TYPE>(INTEGER_TYPE(12), scale);
+                array.value_ref(0) = decimal<INTEGER_TYPE>(INTEGER_TYPE(12), scale);
                 CHECK_EQ(array.value(0).storage(), INTEGER_TYPE(1200));
                 CHECK_EQ(array.value(0).scale(), new_scale);
 
-                array.value(1) = decimal<INTEGER_TYPE>(INTEGER_TYPE(-3), scale);
+                array.value_ref(1) = decimal<INTEGER_TYPE>(INTEGER_TYPE(-3), scale);
                 CHECK_EQ(array.value(1).storage(), INTEGER_TYPE(-300));
                 CHECK_EQ(array.value(1).scale(), new_scale);
             }
@@ -238,12 +238,12 @@ namespace sparrow
             {
                 constexpr int new_scale = scale - 2;
                 decimal_array<decimal<INTEGER_TYPE>> array{values, bitmaps, precision, new_scale};
-                array.value(0) = decimal<INTEGER_TYPE>(INTEGER_TYPE(1234), scale);
+                array.value_ref(0) = decimal<INTEGER_TYPE>(INTEGER_TYPE(1234), scale);
                 CHECK_EQ(array.value(0).storage(), INTEGER_TYPE(12));
                 CHECK_EQ(array.value(0).scale(), new_scale);
 
                 // Truncation towards zero for negative values
-                array.value(1) = decimal<INTEGER_TYPE>(INTEGER_TYPE(-1234), scale);
+                array.value_ref(1) = decimal<INTEGER_TYPE>(INTEGER_TYPE(-1234), scale);
                 CHECK_EQ(array.value(1).storage(), INTEGER_TYPE(-12));
                 CHECK_EQ(array.value(1).scale(), new_scale);
             }
@@ -251,12 +251,12 @@ namespace sparrow
             SUBCASE("assign with negative scale")
             {
                 decimal_array<decimal<INTEGER_TYPE>> array{values, bitmaps, precision, 1};
-                array.value(0) = decimal<INTEGER_TYPE>(INTEGER_TYPE(-12), -2);
+                array.value_ref(0) = decimal<INTEGER_TYPE>(INTEGER_TYPE(-12), -2);
                 CHECK_EQ(array.value(0).storage(), INTEGER_TYPE(-12000));
                 CHECK_EQ(array.value(0).scale(), 1);
 
                 decimal_array<decimal<INTEGER_TYPE>> downscaled{values, bitmaps, precision, -2};
-                downscaled.value(0) = decimal<INTEGER_TYPE>(INTEGER_TYPE(-12000), 1);
+                downscaled.value_ref(0) = decimal<INTEGER_TYPE>(INTEGER_TYPE(-12000), 1);
                 CHECK_EQ(downscaled.value(0).storage(), INTEGER_TYPE(-12));
                 CHECK_EQ(downscaled.value(0).scale(), -2);
             }
@@ -411,16 +411,16 @@ namespace sparrow
                 decimal_array<decimal<INTEGER_TYPE>> array{values, precision, scale};
 
                 // Same scale: the raw storage is copied verbatim.
-                array.value(0) = decimal<INTEGER_TYPE>(storage, scale);
+                array.value_ref(0) = decimal<INTEGER_TYPE>(storage, scale);
                 CHECK_EQ(array.value(0).storage().words[0], std::uint64_t(42));
                 CHECK_EQ(array.value(0).scale(), scale);
 
                 // Placeholder types have no arithmetic: rescaling must throw
                 // rather than fail to compile or silently truncate.
                 decimal<INTEGER_TYPE> rescaled_down(storage, scale - 1);
-                CHECK_THROWS_AS(array.value(0) = rescaled_down, std::runtime_error);
+                CHECK_THROWS_AS(array.value_ref(0) = rescaled_down, std::runtime_error);
                 decimal<INTEGER_TYPE> rescaled_up(storage, scale + 1);
-                CHECK_THROWS_AS(array.value(0) = rescaled_up, std::runtime_error);
+                CHECK_THROWS_AS(array.value_ref(0) = rescaled_up, std::runtime_error);
             };
 
             check_type.template operator()<int128_t>();
