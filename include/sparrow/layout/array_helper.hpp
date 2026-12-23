@@ -47,7 +47,8 @@ namespace sparrow
     snapshot_array(const array& source);
 
     // The values refer to the data of source, which must outlive them.
-    [[nodiscard]] SPARROW_API std::vector<array_traits::value_type> snapshot_array(const array_wrapper& source);
+    [[nodiscard]] SPARROW_API std::vector<array_traits::value_type>
+    snapshot_array(const array_wrapper& source);
 
     SPARROW_API void
     append_values(array& destination, const std::vector<array_traits::value_type>& values);

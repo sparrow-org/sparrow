@@ -1096,12 +1096,9 @@ namespace sparrow
             {
                 continue;
             }
-            const auto buffer_index = static_cast<std::size_t>(
-                read_int32_unaligned(view_ptr + BUFFER_INDEX_OFFSET)
-            );
+            const auto buffer_index = static_cast<std::size_t>(read_int32_unaligned(view_ptr + BUFFER_INDEX_OFFSET));
             const auto offset = static_cast<std::size_t>(read_int32_unaligned(view_ptr + BUFFER_OFFSET_OFFSET));
-            if (buffer_index >= data_count
-                || offset + length > buffers[FIRST_VAR_DATA_BUFFER_INDEX + buffer_index].size())
+            if (buffer_index >= data_count || offset + length > buffers[FIRST_VAR_DATA_BUFFER_INDEX + buffer_index].size())
             {
                 std::fill_n(view_ptr, DATA_BUFFER_SIZE, std::uint8_t{0});
                 continue;

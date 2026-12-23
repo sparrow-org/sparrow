@@ -14,7 +14,9 @@
 
 #include "sparrow/array.hpp"
 
+#include <cmath>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -384,17 +386,35 @@ namespace sparrow
                     using alt_type = std::remove_cvref_t<decltype(alt)>;
                     if constexpr (std::same_as<alt_type, nullable<null_type>>)
                     {
-                        if constexpr (requires { typed_value(alt); })
+                        // nullval first: nullable<bool> also converts from alt, as a valid false.
+                        if constexpr (requires { typed_value(nullval); })
                         {
-                            return typed_value(alt);
+                            return typed_value(nullval);
                         }
                         else
                         {
-                            return typed_value(nullval);
+                            return typed_value(alt);
                         }
                     }
                     else if constexpr (convertible_nullable<typed_value, alt_type>)
                     {
+                        using from = std::remove_cvref_t<decltype(nullable_get(alt))>;
+                        using to = std::remove_cvref_t<decltype(nullable_get(std::declval<typed_value&>()))>;
+                        if constexpr (std::is_arithmetic_v<from> && !std::integral<from> && std::integral<to>
+                                      && !std::same_as<to, bool>)
+                        {
+                            if (!alt.has_value())
+                            {
+                                return typed_value(nullval);
+                            }
+                            // Converting an out of range floating point value is undefined behavior.
+                            const auto truncated = std::trunc(static_cast<double>(alt.get()));
+                            if (!(truncated >= static_cast<double>(std::numeric_limits<to>::min())
+                                  && truncated < static_cast<double>(std::numeric_limits<to>::max()) + 1.0))
+                            {
+                                throw std::invalid_argument("array: value is out of the element type range");
+                            }
+                        }
                         return typed_value(alt);
                     }
                     else
@@ -413,6 +433,19 @@ namespace sparrow
 
     namespace
     {
+        // Some layouts restrict values beyond their C++ type: check before anything is modified.
+        template <typename Array, typename typed_value>
+        void check_typed_value(const Array& destination, const typed_value& value)
+        {
+            if constexpr (requires { destination.check_value_type(value.get()); })
+            {
+                if (value.has_value())
+                {
+                    destination.check_value_type(value.get());
+                }
+            }
+        }
+
         void check_null_value(const array::value_type& value)
         {
             if (value.has_value())
@@ -453,6 +486,13 @@ namespace sparrow
                             using element_type = nullable<impl::materialized_t<scalar_type>>;
                             if (std::holds_alternative<element_type>(variant))
                             {
+                                const auto& values = get_arrow_proxy().children()[1];
+                                if (!values.children().empty())
+                                {
+                                    // Same for nested types, which only an insertion can check.
+                                    array probe = array_empty_like(array(values.view()));
+                                    insert_element(probe, 0, value);
+                                }
                                 destination[index] = value;
                             }
                             else if (std::holds_alternative<nullable<null_type>>(variant))
@@ -524,11 +564,14 @@ namespace sparrow
                         }
                         if (exact != nullptr)
                         {
+                            check_typed_value(destination, *exact);
                             destination[index] = *exact;
                         }
                         else
                         {
-                            destination[index] = convert_to_typed<typed_value>(value);
+                            const auto typed = convert_to_typed<typed_value>(value);
+                            check_typed_value(destination, typed);
+                            destination[index] = typed;
                         }
                     }
                     else
@@ -571,7 +614,9 @@ namespace sparrow
                 }
                 else if constexpr (requires { wrapped_array.push_back(std::declval<const typed_value&>()); })
                 {
-                    wrapped_array.push_back(convert_to_typed<typed_value>(value));
+                    const auto typed = convert_to_typed<typed_value>(value);
+                    check_typed_value(wrapped_array, typed);
+                    wrapped_array.push_back(typed);
                 }
                 else if constexpr (std::same_as<array_type, null_array>)
                 {
@@ -599,29 +644,31 @@ namespace sparrow
 
     void array::resize(size_type new_length, const value_type& value)
     {
+        // The fill value is only used when growing: don't let its type matter otherwise.
+        const value_type unused;
+        const value_type& fill = new_length > size() ? value : unused;
         visit(
-            [this, new_length, &value](const auto& array_impl)
+            [this, new_length, &fill](const auto& array_impl)
             {
                 using array_type = std::remove_cvref_t<decltype(array_impl)>;
                 auto& wrapped_array = unwrap_array<array_type>(*p_array);
                 using typed_value = typename array_type::value_type;
 
-                if constexpr (requires { wrapped_array.resize(new_length, value); })
+                if constexpr (requires { wrapped_array.resize(new_length, fill); })
                 {
-                    wrapped_array.resize(new_length, value);
+                    wrapped_array.resize(new_length, fill);
                 }
                 else if constexpr (requires {
                                        wrapped_array.resize(new_length, std::declval<const typed_value&>());
                                    })
                 {
-                    wrapped_array.resize(new_length, convert_to_typed<typed_value>(value));
+                    const auto typed = convert_to_typed<typed_value>(fill);
+                    check_typed_value(wrapped_array, typed);
+                    wrapped_array.resize(new_length, typed);
                 }
                 else if constexpr (std::same_as<array_type, null_array>)
                 {
-                    if (new_length > wrapped_array.size())
-                    {
-                        check_null_value(value);
-                    }
+                    check_null_value(fill);
                     wrapped_array.resize(new_length);
                 }
                 else

@@ -1403,6 +1403,67 @@ namespace sparrow
                 CHECK_EQ(arr, make({s[0], s[2]}));
             }
         }
+
+        TEST_CASE("view arrays with several or no data buffers can be mutated")
+        {
+            const std::vector<std::string> s{"first long string, buffer zero", "second long string, buffer one"};
+            const auto make = [](const std::vector<std::string>& values, bool long_values)
+            {
+                u8_buffer<std::uint8_t> views(values.size() * 16);
+                std::fill_n(views.data(), views.size(), std::uint8_t{0});
+                std::vector<u8_buffer<std::uint8_t>> data;
+                for (std::size_t i = 0; i < values.size(); ++i)
+                {
+                    auto* view = views.data() + i * 16;
+                    const auto length = static_cast<std::int32_t>(values[i].size());
+                    std::memcpy(view, &length, sizeof(length));
+                    if (!long_values)
+                    {
+                        std::memcpy(view + 4, values[i].data(), values[i].size());
+                        continue;
+                    }
+                    // One data buffer per value, at offset 0.
+                    const auto buffer_index = static_cast<std::int32_t>(i);
+                    std::memcpy(view + 4, values[i].data(), 4);
+                    std::memcpy(view + 8, &buffer_index, sizeof(buffer_index));
+                    u8_buffer<std::uint8_t> bytes(values[i].size());
+                    std::memcpy(bytes.data(), values[i].data(), values[i].size());
+                    data.push_back(std::move(bytes));
+                }
+                return array(
+                    string_view_array(values.size(), std::move(views), std::move(data), std::vector<std::size_t>{})
+                );
+            };
+            const auto value = [](const std::string& v)
+            {
+                return array::value_type(make_nullable(v));
+            };
+            const auto expect = [](const array& a, const std::vector<std::string>& expected)
+            {
+                CHECK_EQ(a, array(string_view_array(expected, true)));
+            };
+            const std::string longer = s[1] + " plus more";
+
+            array several = make(s, true);
+            several[1] = value(longer);
+            expect(several, {s[0], longer});
+
+            several = make(s, true);
+            several.push_back(value(s[0]));
+            expect(several, {s[0], s[1], s[0]});
+
+            several = make(s, true);
+            several.pop_back();
+            expect(several, {s[0]});
+
+            array none = make({"ab", "cd"}, false);
+            none.push_back(value("short"));
+            expect(none, {"ab", "cd", "short"});
+
+            none = make({"ab", "cd"}, false);
+            none[0] = value(s[0]);
+            expect(none, {s[0], "cd"});
+        }
     }
 }
 

@@ -429,7 +429,6 @@ namespace sparrow
 
         // Inserts `count` copies of value's flat elements into the flat array at flat_pos.
         // No-op if value.size() == 0.
-
     public:
 
         /**
@@ -2052,14 +2051,36 @@ namespace sparrow
     fixed_sized_list_array::insert_value(const_value_iterator pos, const list_value& value, size_type count)
         -> value_iterator
     {
-        SPARROW_ASSERT_TRUE(value.size() == m_list_size);
+        // A null value comes without elements, but its slot still takes m_list_size child ones.
+        const bool is_empty_null = value.size() == 0 && m_list_size != 0;
+        SPARROW_ASSERT_TRUE(is_empty_null || value.size() == m_list_size);
         const auto idx = static_cast<size_type>(std::distance(this->value_cbegin(), pos));
 
         this->throw_if_sliced_for_mutation("fixed_sized_list_array::insert_value");
 
         const size_type flat_insert_pos = flat_element_count(idx);
 
-        this->insert_flat_elements(flat_insert_pos, value, count);
+        if (is_empty_null)
+        {
+            array& flat_array = *this->raw_flat_array();
+            const auto old_size = flat_array.size();
+            const auto padding = static_cast<std::ptrdiff_t>(flat_element_count(count));
+            flat_array.resize(old_size + static_cast<size_type>(padding));
+            if (flat_insert_pos != old_size)
+            {
+                // Arrays only grow with nulls at the end: copy them into place.
+                flat_array.insert(
+                    flat_array.cbegin() + static_cast<std::ptrdiff_t>(flat_insert_pos),
+                    flat_array.cbegin() + static_cast<std::ptrdiff_t>(old_size),
+                    flat_array.cend()
+                );
+                flat_array.erase(flat_array.cend() - padding, flat_array.cend());
+            }
+        }
+        else
+        {
+            this->insert_flat_elements(flat_insert_pos, value, count);
+        }
 
         return sparrow::next(this->value_begin(), static_cast<std::ptrdiff_t>(idx));
     }

@@ -2433,6 +2433,219 @@ namespace sparrow
         }
 
 #if defined(__cpp_lib_format)
+        TEST_CASE("rejected writes throw before changing the array")
+        {
+            const auto make_lists = [](bool fixed)
+            {
+                array flat(test::make_int_array({1, 2, 3, 4}));
+                if (fixed)
+                {
+                    return array(fixed_sized_list_array(std::uint64_t{2}, std::move(flat), true));
+                }
+                return array(list_array(
+                    std::move(flat),
+                    list_array::offset_from_sizes(std::vector<std::size_t>{2, 2}),
+                    true
+                ));
+            };
+            const array doubles(primitive_array<double>(std::vector<double>{1.5, 2.5, 3.5}));
+            for (const bool fixed : {false, true})
+            {
+                CAPTURE(fixed);
+                array lists = make_lists(fixed);
+                const array::value_type wrong_type(make_nullable(list_value(&doubles, 0, 2)));
+                CHECK_THROWS_AS(lists[0] = wrong_type, std::invalid_argument);
+                CHECK_THROWS_AS(lists.push_back(wrong_type), std::invalid_argument);
+                CHECK_THROWS_AS(lists.resize(4, wrong_type), std::invalid_argument);
+                CHECK(lists == make_lists(fixed));
+            }
+            array fixed_lists = make_lists(true);
+            const array flat(test::make_int_array({1, 2, 3}));
+            const array::value_type wrong_size(make_nullable(list_value(&flat, 0, 3)));
+            CHECK_THROWS_AS(fixed_lists[0] = wrong_size, std::invalid_argument);
+            CHECK_THROWS_AS(fixed_lists.push_back(wrong_size), std::invalid_argument);
+            CHECK(fixed_lists == make_lists(true));
+
+            array ints(test::make_int_array({1, 2, 3}));
+            CHECK_THROWS_AS(ints[0] = array::value_type(make_nullable(1e20)), std::invalid_argument);
+            CHECK_THROWS_AS(ints.push_back(array::value_type(make_nullable(-1e20))), std::invalid_argument);
+            CHECK(ints == array(test::make_int_array({1, 2, 3})));
+            ints[0] = array::value_type(make_nullable(7.9));
+            // The fill value is irrelevant unless the array grows.
+            ints.resize(3, array::value_type(make_nullable(std::string("x"))));
+            ints.resize(1, array::value_type(make_nullable(std::string("x"))));
+            CHECK(ints == array(test::make_int_array({7})));
+        }
+
+        TEST_CASE("fixed size layouts append nulls")
+        {
+            const auto ints = []
+            {
+                return array(test::make_int_array({1, 2}));
+            };
+            const auto lists_of = [](array flat)
+            {
+                return array(fixed_sized_list_array(std::uint64_t{2}, std::move(flat), true));
+            };
+            const auto binary = []
+            {
+                return array(fixed_width_binary_array(
+                    std::vector<std::vector<byte_t>>{{byte_t{1}, byte_t{2}}, {byte_t{3}, byte_t{4}}},
+                    true
+                ));
+            };
+            std::vector<array> members;
+            members.push_back(ints());
+            std::vector<array> arrays;
+            arrays.push_back(lists_of(ints()));
+            arrays.push_back(lists_of(array(string_array(std::vector<std::string>{"a", "b"}))));
+            arrays.push_back(lists_of(array(struct_array(std::move(members), true))));
+            arrays.push_back(lists_of(lists_of(array(test::make_int_array({1, 2, 3, 4})))));
+            arrays.push_back(lists_of(binary()));
+            arrays.push_back(binary());
+
+            for (array& arr : arrays)
+            {
+                CAPTURE(arr.data_type());
+                const array original = arr;
+                arr.push_back(array::value_type{});
+                arr.resize(original.size() + 3);
+                CHECK_EQ(arr.size(), original.size() + 3);
+                CHECK_EQ(arr.null_count(), 3);
+                CHECK(arr.slice(0, original.size()) == original);
+                arr.resize(original.size());
+                CHECK(arr == original);
+            }
+
+            fixed_sized_list_array typed(std::uint64_t{2}, array(test::make_int_array({1, 2, 3, 4})), true);
+            typed.insert(typed.cbegin() + 1, make_nullable(list_value{}, false), 1);
+            const array inserted(std::move(typed));
+            CHECK_EQ(inserted.size(), 3);
+            CHECK_EQ(inserted.null_count(), 1);
+            CHECK_FALSE(inserted[1].has_value());
+            const array expected = lists_of(array(test::make_int_array({1, 2, 3, 4})));
+            CHECK(inserted.slice(0, 1) == expected.slice(0, 1));
+            CHECK(inserted.slice(2, 3) == expected.slice(1, 2));
+        }
+
+        TEST_CASE("boolean, null and fixed width binary mutations")
+        {
+            array bools(primitive_array<bool>(std::vector<bool>{true, true}));
+            bools.push_back(array::value_type{});
+            bools.resize(4);
+            CHECK_EQ(bools.null_count(), 2);
+            CHECK_FALSE(std::as_const(bools)[2].has_value());
+            CHECK_FALSE(std::as_const(bools)[3].has_value());
+
+            array nulls(null_array(3));
+            nulls.pop_back();
+            nulls.erase(nulls.cbegin());
+            CHECK_EQ(nulls.size(), 1);
+
+            const auto make_binary = []
+            {
+                return array(fixed_width_binary_array(
+                    std::vector<std::vector<byte_t>>{{byte_t{1}, byte_t{2}}},
+                    true
+                ));
+            };
+            array binary = make_binary();
+            const array::value_type wrong_size(make_nullable(std::vector<byte_t>{byte_t{9}}));
+            CHECK_THROWS_AS(binary[0] = wrong_size, std::invalid_argument);
+            CHECK_THROWS_AS(binary.push_back(wrong_size), std::invalid_argument);
+            CHECK_THROWS_AS(binary.resize(3, wrong_size), std::invalid_argument);
+            CHECK(binary == make_binary());
+        }
+
+        TEST_CASE("nested mutations")
+        {
+            const auto lists = []
+            {
+                return array(list_array(
+                    array(test::make_int_array({1, 2})),
+                    list_array::offset_from_sizes(std::vector<std::size_t>{1, 1}),
+                    true
+                ));
+            };
+            const auto structs = [](array member)
+            {
+                std::vector<array> members;
+                members.push_back(std::move(member));
+                return array(struct_array(std::move(members), true));
+            };
+            const auto maps = [](array items)
+            {
+                return array(map_array(
+                    array(test::make_int_array({1, 2})),
+                    std::move(items),
+                    map_array::offset_from_sizes(std::vector<std::size_t>{1, 1}),
+                    true
+                ));
+            };
+
+            SUBCASE("values holding nested views can be appended")
+            {
+                for (array arr : {structs(lists()), maps(lists())})
+                {
+                    const array other = arr;
+                    arr.push_back(array::value_type(other[1]));
+                    arr.resize(4);
+                    REQUIRE_EQ(arr.size(), 4);
+                    CHECK(std::as_const(arr)[2] == other[1]);
+                    CHECK_FALSE(std::as_const(arr)[3].has_value());
+                    CHECK(arr.slice(0, 2) == other);
+                }
+            }
+
+            SUBCASE("several rows inserted from the same array")
+            {
+                array arr = maps(lists());
+                const array original = arr;
+                arr.insert(arr.cend(), arr.cbegin(), arr.cend());
+                REQUIRE_EQ(arr.size(), 4);
+                CHECK(arr.slice(0, 2) == original);
+                CHECK(arr.slice(2, 4) == original);
+            }
+
+            SUBCASE("nested types are checked")
+            {
+                const array doubles(primitive_array<double>(std::vector<double>{1.5, 2.5}));
+                const array double_lists(list_array(
+                    array(doubles),
+                    list_array::offset_from_sizes(std::vector<std::size_t>{1, 1}),
+                    true
+                ));
+                const std::vector<std::pair<array, array>> cases{
+                    {structs(array(test::make_int_array({1, 2}))), structs(array(doubles))},
+                    {structs(lists()), structs(array(double_lists))},
+                    {maps(lists()), maps(array(double_lists))}
+                };
+                for (const auto& [original, other] : cases)
+                {
+                    array arr = original;
+                    CHECK_THROWS_AS(arr.push_back(array::value_type(other[0])), std::invalid_argument);
+                    CHECK_THROWS_AS(arr.resize(3, array::value_type(other[0])), std::invalid_argument);
+                    CHECK(arr == original);
+                }
+            }
+
+            SUBCASE("sliced arrays reject mutation without changing")
+            {
+                array arr = lists().slice(1, 2);
+                const array original = arr;
+                CHECK_THROWS_AS(arr.pop_back(), std::logic_error);
+                CHECK_THROWS_AS(arr.push_back(array::value_type{}), std::logic_error);
+                CHECK(arr == original);
+            }
+
+            SUBCASE("null arrays accept ranges of nulls")
+            {
+                array nulls(null_array(2));
+                nulls.insert(nulls.cend(), nulls.cbegin(), nulls.cend());
+                CHECK_EQ(nulls.size(), 4);
+            }
+        }
+
         TEST_CASE("an element reference formats like the element")
         {
             array ints(test::make_int_array({1, 2}));

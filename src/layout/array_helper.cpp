@@ -286,7 +286,9 @@ namespace sparrow
             {
                 using destination_array_type = std::decay_t<decltype(destination_impl)>;
                 // From the schema: parameterized types have no format derivable from their data type.
-                const std::string destination_format{detail::array_access::get_arrow_proxy(destination).format()};
+                const std::string destination_format{
+                    detail::array_access::get_arrow_proxy(destination).format()
+                };
                 if constexpr (supports_element_insert_v<destination_array_type>)
                 {
                     using element_type = typename destination_array_type::value_type;

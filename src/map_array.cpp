@@ -303,8 +303,8 @@ namespace sparrow
             }
 
             return {
-                .keys = snapshot_array(*map.raw_keys_array()),
-                .items = snapshot_array(*map.raw_items_array())
+                .keys=snapshot_array(*map.raw_keys_array()),
+                .items=snapshot_array(*map.raw_items_array())
             };
         }
 

@@ -583,9 +583,7 @@ namespace sparrow
         {
             if (std::ranges::size(value) != m_element_size)
             {
-                throw std::invalid_argument(
-                    "fixed_width_binary_array: value size does not match the element size"
-                );
+                throw std::invalid_argument("fixed_width_binary_array: value size does not match the element size");
             }
         }
 

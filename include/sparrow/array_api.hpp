@@ -265,6 +265,8 @@ namespace sparrow
          *
          * Writes require mutable Arrow structures created with sparrow. Numeric conversions
          * follow push_back and resize; const element access and iterators remain read-only.
+         * A value of another type, or a floating point value out of an integer element's range,
+         * throws std::invalid_argument. Union arrays instead add a child for a new type.
          */
         [[nodiscard]] SPARROW_API reference operator[](size_type index);
 
@@ -330,6 +332,9 @@ namespace sparrow
 
         /**
          * Returns a view of the array. The data is not copied.
+         *
+         * Writing to the source array may invalidate the view, as it may allocate or move
+         * buffers (including a validity buffer on the first null); create a new view afterwards.
          *
          * @return A view of the array.
          */
