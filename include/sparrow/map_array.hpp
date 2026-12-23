@@ -592,6 +592,18 @@ namespace sparrow
         cloning_ptr<array_wrapper> p_entries_array;
         bool m_keys_sorted{};
 
+        void throw_if_not_erasable() const
+        {
+            if (this->get_arrow_proxy().offset() != 0)
+            {
+                throw std::logic_error("map_array::erase_values does not support sliced arrays (non-zero offset)");
+            }
+            if (!m_keys_sorted)
+            {
+                throw std::invalid_argument("map_array::erase_values: cannot mutate a map_array with unsorted keys");
+            }
+        }
+
         // friend classes
         friend class array_crtp_base<map_array>;
         friend class mutable_array_base<map_array>;

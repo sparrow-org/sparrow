@@ -224,6 +224,23 @@ namespace sparrow
             return cbegin() + static_cast<iterator::difference_type>(pos_index);
         }
 
+        // Nested elements are views into their array, so a snapshot of the values is not enough when
+        // inserting from itself: read from a copy of the whole array.
+        const arrow_proxy& source_proxy = source.get_arrow_proxy();
+        if (&source_proxy == &get_arrow_proxy()
+            && (!source_proxy.children().empty()
+                || (source_proxy.dictionary() && !source_proxy.dictionary()->children().empty())))
+        {
+            const array copy(source);
+            const auto begin = copy.cbegin();
+            return insert(
+                pos,
+                begin + static_cast<iterator::difference_type>(first_index),
+                begin + static_cast<iterator::difference_type>(last_index),
+                count
+            );
+        }
+
         const auto& destination_wrapper = *p_array;
         const auto& source_wrapper = *source.p_array;
         SPARROW_ASSERT_TRUE(same_dynamic_type(destination_wrapper, source_wrapper));
@@ -271,6 +288,10 @@ namespace sparrow
                         insert_repeated(destination, pos_index, values.begin(), values.end(), count);
                     }
                 }
+                else if constexpr (std::same_as<array_type, null_array>)
+                {
+                    destination.resize(destination.size() + (last_index - first_index) * count);
+                }
                 else
                 {
                     SPARROW_ASSERT_TRUE(false);
@@ -315,6 +336,10 @@ namespace sparrow
                     auto erase_first = std::next(wrapped_array.cbegin(), static_cast<std::ptrdiff_t>(first_index));
                     auto erase_last = std::next(erase_first, static_cast<std::ptrdiff_t>(count));
                     static_cast<void>(wrapped_array.erase(erase_first, erase_last));
+                }
+                else if constexpr (std::same_as<array_type, null_array>)
+                {
+                    wrapped_array.resize(wrapped_array.size() - count);
                 }
                 else
                 {

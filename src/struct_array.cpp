@@ -204,6 +204,39 @@ namespace sparrow
         return std::next(value_begin(), static_cast<std::ptrdiff_t>(index));
     }
 
+    namespace
+    {
+        // Whether writing an element in place cannot fail after element_assignment_accepts, so that
+        // no earlier field is left modified.
+        bool never_fails_once_accepted(const array& field)
+        {
+            const arrow_proxy& proxy = detail::array_access::get_arrow_proxy(field);
+            switch (field.data_type())
+            {
+                case data_type::LIST:
+                case data_type::LARGE_LIST:
+                case data_type::LIST_VIEW:
+                case data_type::LARGE_LIST_VIEW:
+                case data_type::FIXED_SIZED_LIST:
+                    // The whole child type is compared up front.
+                    return true;
+                case data_type::STRUCT:
+                    return std::ranges::all_of(
+                        proxy.children(),
+                        [](const arrow_proxy& child)
+                        {
+                            const auto wrapper = array_factory(child.view());
+                            const array view = make_array_view(*wrapper);
+                            return supports_element_assignment(view) && never_fails_once_accepted(view);
+                        }
+                    );
+                default:
+                    return proxy.children().empty()
+                           && (!proxy.dictionary() || proxy.dictionary()->children().empty());
+            }
+        }
+    }
+
     void struct_array::set_value(size_type index, const struct_value& value)
     {
         SPARROW_ASSERT_TRUE(index < this->size());
@@ -217,7 +250,8 @@ namespace sparrow
             m_children,
             [](const auto& child)
             {
-                return supports_element_assignment(make_array_view(*child));
+                const array view = make_array_view(*child);
+                return supports_element_assignment(view) && never_fails_once_accepted(view);
             }
         );
         if (all_in_place)

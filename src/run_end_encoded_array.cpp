@@ -860,8 +860,9 @@ namespace sparrow
         {
             return;
         }
-        erase_logical_value(index, false);
-        insert_logical_value(index, value, true);
+        // Insert first: a value the encoded child refuses then leaves the array unchanged.
+        insert_logical_value(index, value, false);
+        erase_logical_value(index + 1, true);
     }
 
     void run_end_encoded_array::refresh_cache()
