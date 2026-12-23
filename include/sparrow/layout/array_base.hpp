@@ -42,7 +42,7 @@ namespace sparrow
      */
     struct array_inner_types_base
     {
-        using bitmap_type = non_owning_dynamic_bitset<std::uint8_t>;
+        using bitmap_type = non_owning_dynamic_bitset<std::uint8_t, mirrored_null_count>;
         using const_bitmap_type = dynamic_bitset_view<const std::uint8_t>;
     };
 

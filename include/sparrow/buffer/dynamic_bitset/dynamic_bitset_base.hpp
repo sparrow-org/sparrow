@@ -72,6 +72,13 @@ namespace sparrow
 
         using self_type = dynamic_bitset_base<B, NCP>;  ///< This class type
         using null_count_policy_type = NCP;             ///< Null count tracking policy type
+
+        /// Keeps \c mirror (ArrowArray::null_count) in step with later bit changes; nullptr stops it.
+        constexpr void set_null_count_mirror(std::int64_t* mirror) noexcept
+            requires requires(NCP& policy) { policy.set_mirror(mirror); }
+        {
+            NCP::set_mirror(mirror);
+        }
         using storage_type = B;                         ///< Underlying storage container type
         using storage_type_without_cvrefpointer = std::remove_pointer_t<
             std::remove_cvref_t<storage_type>>;  ///< Storage type without CV/ref/pointer qualifiers
