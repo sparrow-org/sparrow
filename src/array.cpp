@@ -224,6 +224,23 @@ namespace sparrow
             return cbegin() + static_cast<iterator::difference_type>(pos_index);
         }
 
+        // Nested elements are views into their array, so a snapshot of the values is not enough when
+        // inserting from itself: read from a copy of the whole array.
+        const arrow_proxy& source_proxy = source.get_arrow_proxy();
+        if (&source_proxy == &get_arrow_proxy()
+            && (!source_proxy.children().empty()
+                || (source_proxy.dictionary() && !source_proxy.dictionary()->children().empty())))
+        {
+            const array copy(source);
+            const auto begin = copy.cbegin();
+            return insert(
+                pos,
+                begin + static_cast<iterator::difference_type>(first_index),
+                begin + static_cast<iterator::difference_type>(last_index),
+                count
+            );
+        }
+
         const auto& destination_wrapper = *p_array;
         const auto& source_wrapper = *source.p_array;
         SPARROW_ASSERT_TRUE(same_dynamic_type(destination_wrapper, source_wrapper));
@@ -242,20 +259,34 @@ namespace sparrow
                                   );
                               })
                 {
-                    // Elements may be views into their array: read a copy when inserting from itself.
-                    std::optional<array_type> snapshot;
-                    const array_type& input = &destination == &source_array ? snapshot.emplace(source_array)
-                                                                            : source_array;
-                    const auto source_first = std::next(input.cbegin(), static_cast<std::ptrdiff_t>(first_index));
-                    const auto source_last = std::next(input.cbegin(), static_cast<std::ptrdiff_t>(last_index));
-                    const auto values = std::ranges::subrange(source_first, source_last)
-                                        | std::views::transform(
-                                            [](const auto& element) -> typename array_type::value_type
-                                            {
-                                                return typename array_type::value_type(element);
-                                            }
-                                        );
-                    insert_repeated(destination, pos_index, values.begin(), values.end(), count);
+                    const auto source_first = std::next(
+                        source_array.cbegin(),
+                        static_cast<std::ptrdiff_t>(first_index)
+                    );
+                    const auto source_last = std::next(
+                        source_array.cbegin(),
+                        static_cast<std::ptrdiff_t>(last_index)
+                    );
+                    if (&destination == &source_array)
+                    {
+                        using snapshot_type = std::conditional_t<
+                            std::same_as<typename array_type::value_type, array_traits::const_reference>,
+                            array_traits::value_type,
+                            typename array_type::value_type>;
+                        const std::vector<snapshot_type> values(source_first, source_last);
+                        insert_repeated(destination, pos_index, values.cbegin(), values.cend(), count);
+                    }
+                    else
+                    {
+                        const auto values = std::ranges::subrange(source_first, source_last)
+                                            | std::views::transform(
+                                                [](const auto& element) -> typename array_type::value_type
+                                                {
+                                                    return typename array_type::value_type(element);
+                                                }
+                                            );
+                        insert_repeated(destination, pos_index, values.begin(), values.end(), count);
+                    }
                 }
                 else if constexpr (std::same_as<array_type, null_array>)
                 {

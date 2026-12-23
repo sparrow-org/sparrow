@@ -253,7 +253,16 @@ namespace sparrow
 
     void append_values(array& destination, std::vector<array_traits::value_type>&& values)
     {
-        append_values(destination, std::as_const(values));
+        for (auto& value : values)
+        {
+            if (is_empty_nested_value(value))
+            {
+                insert_element(destination, destination.size(), value);
+                continue;
+            }
+            array source = array_make_from_element(std::move(value));
+            destination.insert(destination.cend(), source.cbegin(), source.cend());
+        }
     }
 
     void insert_element(array& destination, std::size_t pos, const array_traits::value_type& value)
