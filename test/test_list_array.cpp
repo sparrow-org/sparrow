@@ -18,8 +18,11 @@
 #include <stdexcept>
 
 #include "sparrow/array.hpp"
+#include "sparrow/fixed_width_binary_array.hpp"
 #include "sparrow/list_array.hpp"
 #include "sparrow/primitive_array.hpp"
+#include "sparrow/struct_array.hpp"
+#include "sparrow/union_array.hpp"
 
 #include "doctest/doctest.h"
 #include "external_array_data_creation.hpp"
@@ -1485,5 +1488,96 @@ namespace sparrow
             );
         }
 #endif
+    }
+}
+
+namespace sparrow
+{
+    TEST_SUITE("rejected mutations")
+    {
+        namespace
+        {
+            list_array make_lists(array flat)
+            {
+                return list_array(
+                    std::move(flat),
+                    list_array::offset_from_sizes(std::vector<std::size_t>{1, 1}),
+                    true
+                );
+            }
+
+            array int_child()
+            {
+                return array(primitive_array<std::int32_t>(std::vector<std::int32_t>{1, 2}));
+            }
+        }
+
+        TEST_CASE("a sliced list is left unchanged")
+        {
+            list_array arr = make_lists(int_child());
+            arr.slice_inplace(1, 2);
+            const list_array original = arr;
+            CHECK_THROWS_AS(arr.pop_back(), std::logic_error);
+            CHECK_THROWS_AS(arr.push_back(make_nullable(list_value{}, false)), std::logic_error);
+            CHECK_EQ(arr, original);
+        }
+
+        TEST_CASE("a list value of another child type is rejected")
+        {
+            list_array arr = make_lists(int_child());
+            const list_array original = arr;
+            const array doubles(primitive_array<double>(std::vector<double>{1.5, 2.5}));
+            CHECK_THROWS_AS(arr.push_back(make_nullable(list_value(&doubles, 0, 1))), std::invalid_argument);
+            CHECK_EQ(arr, original);
+        }
+
+        TEST_CASE("a struct write rejected on a later field changes nothing")
+        {
+            const auto make = [](array numbers, array list_items)
+            {
+                std::vector<array> members;
+                members.push_back(std::move(numbers));
+                members.push_back(array(make_lists(std::move(list_items))));
+                return struct_array(std::move(members), true);
+            };
+            struct_array arr = make(int_child(), int_child());
+            const struct_array original = arr;
+            const struct_array other = make(
+                array(primitive_array<std::int32_t>(std::vector<std::int32_t>{7, 8})),
+                array(primitive_array<double>(std::vector<double>{1.5, 2.5}))
+            );
+            CHECK_THROWS_AS(arr[0] = make_nullable(struct_value(other[0].value())), std::invalid_argument);
+            CHECK_EQ(arr, original);
+        }
+
+        TEST_CASE("fixed size layouts reject other sizes")
+        {
+            fixed_sized_list_array lists(
+                std::uint64_t{2},
+                array(primitive_array<std::int32_t>(std::vector<std::int32_t>{1, 2})),
+                true
+            );
+            const array flat(primitive_array<std::int32_t>(std::vector<std::int32_t>{1, 2, 3}));
+            CHECK_THROWS_AS(lists[0] = make_nullable(list_value(&flat, 0, 3)), std::invalid_argument);
+            CHECK_EQ(lists.size(), 1);
+
+            fixed_width_binary_array binary(std::vector<std::vector<byte_t>>{{byte_t{1}, byte_t{2}}}, true);
+            binary.push_back(make_nullable(std::vector<byte_t>{}, false));
+            binary.resize(3, make_nullable(std::vector<byte_t>{}, false));
+            REQUIRE_EQ(binary.size(), 3);
+            CHECK_FALSE(binary[2].has_value());
+        }
+
+        TEST_CASE("a sliced union throws")
+        {
+            std::vector<array> children;
+            children.push_back(int_child());
+            array arr(sparse_union_array(
+                std::move(children),
+                sparse_union_array::type_id_buffer_type{std::vector<std::uint8_t>{0, 0}}
+            ));
+            array sliced = arr.slice(1, 2);
+            CHECK_THROWS_AS(sliced.erase(sliced.cbegin()), std::logic_error);
+        }
     }
 }

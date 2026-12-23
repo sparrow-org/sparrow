@@ -275,6 +275,13 @@ namespace sparrow
                             + destination_format + ")"
                         );
                     }
+                    if constexpr (requires { destination_impl.check_value_type(typed_value->get()); })
+                    {
+                        if (typed_value->has_value())
+                        {
+                            destination_impl.check_value_type(typed_value->get());
+                        }
+                    }
                     auto& mutable_destination = const_cast<destination_array_type&>(destination_impl);
                     auto insert_pos = std::next(mutable_destination.cbegin(), static_cast<std::ptrdiff_t>(pos));
                     mutable_destination.insert(insert_pos, *typed_value, 1);
@@ -331,6 +338,17 @@ namespace sparrow
                     if constexpr (mpl::contains<mpl::rename<variant_type, mpl::typelist>, expected_type>())
                     {
                         accepts = std::holds_alternative<expected_type>(value_variant);
+                        if constexpr (requires(const expected_type& expected) {
+                                          destination_impl.check_value_type(expected.get());
+                                      })
+                        {
+                            // Reject a wrong element type or size before any field is written.
+                            const auto* expected = std::get_if<expected_type>(&value_variant);
+                            if (expected != nullptr && expected->has_value())
+                            {
+                                destination_impl.check_value_type(expected->get());
+                            }
+                        }
                     }
                 }
             }

@@ -19,6 +19,7 @@
 #include <iterator>
 #include <optional>
 #include <ranges>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -570,6 +571,26 @@ namespace sparrow
             requires mpl::convertible_ranges<U, T>
         constexpr void resize_values(size_type new_length, U value);
 
+    public:
+
+        /**
+         * Checks that \c value can be written into this array.
+         *
+         * @exception std::invalid_argument If its size differs from the element size.
+         */
+        template <std::ranges::sized_range U>
+        void check_value_type(const U& value) const
+        {
+            if (std::ranges::size(value) != m_element_size)
+            {
+                throw std::invalid_argument(
+                    "fixed_width_binary_array: value size does not match the element size"
+                );
+            }
+        }
+
+    private:
+
         /**
          * @brief Inserts copies of a value at specified position.
          *
@@ -981,7 +1002,8 @@ namespace sparrow
         requires mpl::convertible_ranges<U, T>
     constexpr void fixed_width_binary_array_impl<T, CR, Ext>::resize_values(size_type new_length, U value)
     {
-        SPARROW_ASSERT_TRUE(m_element_size == value.size());
+        // An empty value is a null one, see insert_value.
+        SPARROW_ASSERT_TRUE(value.size() == 0 || m_element_size == value.size());
         if (new_length < size())
         {
             const size_t new_size = new_length + static_cast<size_t>(this->get_arrow_proxy().offset());
@@ -1002,11 +1024,14 @@ namespace sparrow
     fixed_width_binary_array_impl<T, CR, Ext>::insert_value(const_value_iterator pos, U value, size_type count)
         -> value_iterator
     {
-        SPARROW_ASSERT_TRUE(m_element_size == value.size());
+        // A null value comes without bytes, but its slot still takes m_element_size of them.
+        SPARROW_ASSERT_TRUE(value.size() == 0 || m_element_size == value.size());
         const auto idx = static_cast<size_t>(std::distance(value_cbegin(), pos));
 
         const uint8_t* uint8_ptr = reinterpret_cast<const uint8_t*>(value.data());
-        const std::vector<uint8_t> casted_value(uint8_ptr, uint8_ptr + value.size());
+        const std::vector<uint8_t> casted_value = value.size() == 0
+                                                      ? std::vector<uint8_t>(m_element_size, 0)
+                                                      : std::vector<uint8_t>(uint8_ptr, uint8_ptr + value.size());
         const auto my_repeat_view = repeat_view{casted_value, count};
         const auto joined_repeated_value_range = std::ranges::views::join(my_repeat_view);
         auto& data_buffer = get_data_buffer();
