@@ -285,34 +285,24 @@ namespace sparrow
                                   );
                               })
                 {
-                    const auto source_first = std::next(
-                        source_array.cbegin(),
-                        static_cast<std::ptrdiff_t>(first_index)
-                    );
-                    const auto source_last = std::next(
-                        source_array.cbegin(),
-                        static_cast<std::ptrdiff_t>(last_index)
-                    );
-                    if (&destination == &source_array)
-                    {
-                        using snapshot_type = std::conditional_t<
-                            std::same_as<typename array_type::value_type, array_traits::const_reference>,
-                            array_traits::value_type,
-                            typename array_type::value_type>;
-                        const std::vector<snapshot_type> values(source_first, source_last);
-                        insert_repeated(destination, pos_index, values.cbegin(), values.cend(), count);
-                    }
-                    else
-                    {
-                        const auto values = std::ranges::subrange(source_first, source_last)
-                                            | std::views::transform(
-                                                [](const auto& element) -> typename array_type::value_type
-                                                {
-                                                    return typename array_type::value_type(element);
-                                                }
-                                            );
-                        insert_repeated(destination, pos_index, values.begin(), values.end(), count);
-                    }
+                    // Elements may be views into their array: read a copy when inserting from itself.
+                    std::optional<array_type> snapshot;
+                    const array_type& input = &destination == &source_array ? snapshot.emplace(source_array)
+                                                                            : source_array;
+                    const auto source_first = std::next(input.cbegin(), static_cast<std::ptrdiff_t>(first_index));
+                    const auto source_last = std::next(input.cbegin(), static_cast<std::ptrdiff_t>(last_index));
+                    const auto values = std::ranges::subrange(source_first, source_last)
+                                        | std::views::transform(
+                                            [](const auto& element) -> typename array_type::value_type
+                                            {
+                                                return typename array_type::value_type(element);
+                                            }
+                                        );
+                    insert_repeated(destination, pos_index, values.begin(), values.end(), count);
+                }
+                else if constexpr (std::same_as<array_type, null_array>)
+                {
+                    destination.resize(destination.size() + (last_index - first_index) * count);
                 }
                 else
                 {
@@ -358,6 +348,10 @@ namespace sparrow
                     auto erase_first = std::next(wrapped_array.cbegin(), static_cast<std::ptrdiff_t>(first_index));
                     auto erase_last = std::next(erase_first, static_cast<std::ptrdiff_t>(count));
                     wrapped_array.erase(erase_first, erase_last);
+                }
+                else if constexpr (std::same_as<array_type, null_array>)
+                {
+                    wrapped_array.resize(wrapped_array.size() - count);
                 }
                 else
                 {

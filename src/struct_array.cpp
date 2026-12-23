@@ -217,7 +217,21 @@ namespace sparrow
             m_children,
             [](const auto& child)
             {
-                return supports_element_assignment(make_array_view(*child));
+                // Only types that can be checked up front are written in place: a deeper mismatch
+                // would surface after earlier fields were written, while a rebuild is all or nothing.
+                const auto is_leaf = [](const arrow_proxy& proxy)
+                {
+                    return proxy.children().empty() && !proxy.dictionary();
+                };
+                const array view = make_array_view(*child);
+                const arrow_proxy& proxy = detail::array_access::get_arrow_proxy(view);
+                const bool is_list = view.data_type() == data_type::LIST
+                                     || view.data_type() == data_type::LARGE_LIST
+                                     || view.data_type() == data_type::LIST_VIEW
+                                     || view.data_type() == data_type::LARGE_LIST_VIEW
+                                     || view.data_type() == data_type::FIXED_SIZED_LIST;
+                return supports_element_assignment(view)
+                       && (is_leaf(proxy) || (is_list && is_leaf(proxy.children().front())));
             }
         );
         if (all_in_place)

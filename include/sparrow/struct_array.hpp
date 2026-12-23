@@ -553,7 +553,9 @@ namespace sparrow
             new_children.reserve(children_count());
             for (std::size_t child_index = 0; child_index < children_count(); ++child_index)
             {
-                auto new_values = snapshot_array(make_array_view(*m_children[child_index]));
+                auto new_values = snapshot_array(*m_children[child_index]);
+                // Children may be longer than the struct, e.g. after slice(0, 0).
+                new_values.resize(this->size());
                 transform(new_values, child_index);
                 array child = make_array_view(*m_children[child_index]);
                 array new_child = array_empty_like(child);

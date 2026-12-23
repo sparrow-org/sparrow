@@ -1616,7 +1616,10 @@ namespace sparrow
     auto union_array_crtp_base<DERIVED>::erase_values(size_type first, size_type count) -> iterator
     {
         using rebuild_value = detail::union_rebuild_value;
-        SPARROW_ASSERT_TRUE(m_proxy.offset() == 0);
+        if (m_proxy.offset() != 0)
+        {
+            throw std::logic_error("union_array::erase does not support sliced arrays (non-zero offset)");
+        }
         const auto current_size = size();
         SPARROW_ASSERT_TRUE(first <= current_size);
         SPARROW_ASSERT_TRUE(count <= current_size - first);
@@ -2176,7 +2179,10 @@ namespace sparrow
         }
 
         SPARROW_ASSERT_TRUE(count > 0);
-        SPARROW_ASSERT_TRUE(m_proxy.offset() == 0);
+        if (m_proxy.offset() != 0)
+        {
+            throw std::logic_error("union_array::insert does not support sliced arrays (non-zero offset)");
+        }
         SPARROW_ASSERT_TRUE(pos_index <= size());
 
         const auto old_size = size();

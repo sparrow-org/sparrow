@@ -18,7 +18,9 @@
 #include "sparrow/array.hpp"
 #include "sparrow/debug/copy_tracker.hpp"
 #include "sparrow/map_array.hpp"
+#include "sparrow/null_array.hpp"
 #include "sparrow/primitive_array.hpp"
+#include "sparrow/struct_array.hpp"
 #include "sparrow/variable_size_binary_array.hpp"
 
 #include "doctest/doctest.h"
@@ -665,5 +667,73 @@ namespace sparrow
             CHECK_EQ(std::format("{}", arr[0].value()), "<Dark Knight: 8, Meet the Parents: null, Superman: 5, >");
         }
 #endif
+    }
+}
+
+namespace sparrow
+{
+    TEST_SUITE("nested mutation memory safety")
+    {
+        namespace
+        {
+            map_array make_int_map()
+            {
+                return map_array(
+                    array(primitive_array<std::int32_t>(std::vector<std::int32_t>{1, 2})),
+                    array(primitive_array<std::int32_t>(std::vector<std::int32_t>{3, 4})),
+                    map_array::offset_from_sizes(std::vector<std::size_t>{1, 1}),
+                    true
+                );
+            }
+        }
+
+        TEST_CASE("inserting several map rows")
+        {
+            map_array arr = make_int_map();
+            const map_array other = make_int_map();
+            std::vector<map_array::value_type> rows;
+            rows.push_back(make_nullable(map_value(other[0].value())));
+            rows.push_back(make_nullable(map_value(other[1].value())));
+            arr.insert(arr.cend(), rows.begin(), rows.end());
+            REQUIRE_EQ(arr.size(), 4);
+            CHECK(arr[2] == other[0]);
+            CHECK(arr[3] == other[1]);
+        }
+
+        TEST_CASE("inserting a map array into itself")
+        {
+            array arr(make_int_map());
+            const array original = arr;
+            arr.insert(arr.cend(), arr.cbegin(), arr.cend());
+            REQUIRE_EQ(arr.size(), 4);
+            CHECK(arr.slice(0, 2) == original);
+            CHECK(arr.slice(2, 4) == original);
+        }
+
+        TEST_CASE("appending a struct nested in a struct")
+        {
+            const auto make = []
+            {
+                std::vector<array> inner;
+                inner.push_back(array(primitive_array<std::int32_t>(std::vector<std::int32_t>{1, 2})));
+                std::vector<array> outer;
+                outer.push_back(array(struct_array(std::move(inner), true)));
+                return struct_array(std::move(outer), true);
+            };
+            struct_array arr = make();
+            const struct_array other = make();
+            arr.push_back(make_nullable(struct_value(other[1].value())));
+            REQUIRE_EQ(arr.size(), 3);
+            CHECK(arr[2] == other[1]);
+        }
+
+        TEST_CASE("null arrays accept range insertion and erasure")
+        {
+            array arr(null_array(2));
+            arr.insert(arr.cend(), arr.cbegin(), arr.cend());
+            CHECK_EQ(arr.size(), 4);
+            arr.erase(arr.cbegin());
+            CHECK_EQ(arr.size(), 3);
+        }
     }
 }
