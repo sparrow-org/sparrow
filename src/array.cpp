@@ -408,6 +408,20 @@ namespace sparrow
                                           std::remove_cvref_t<decltype(nullable_get(std::declval<const From&>()))>,
                                           std::remove_cvref_t<decltype(nullable_get(std::declval<To&>()))>>;
 
+        // A separate template: inside convert_to_typed's generic lambda, expressions depending only
+        // on the target type would be instantiated even for branches that are not taken.
+        template <typename To>
+        void check_integer_range(double value)
+        {
+            // Converting an out of range floating point value is undefined behavior.
+            const auto truncated = std::trunc(value);
+            if (!(truncated >= static_cast<double>(std::numeric_limits<To>::min())
+                  && truncated < static_cast<double>(std::numeric_limits<To>::max()) + 1.0))
+            {
+                throw std::invalid_argument("array: value is out of the element type range");
+            }
+        }
+
         template <typename typed_value>
         typed_value convert_to_typed(const array::value_type& value)
         {
@@ -438,13 +452,7 @@ namespace sparrow
                             {
                                 return typed_value(nullval);
                             }
-                            // Converting an out of range floating point value is undefined behavior.
-                            const auto truncated = std::trunc(static_cast<double>(alt.get()));
-                            if (!(truncated >= static_cast<double>(std::numeric_limits<to>::min())
-                                  && truncated < static_cast<double>(std::numeric_limits<to>::max()) + 1.0))
-                            {
-                                throw std::invalid_argument("array: value is out of the element type range");
-                            }
+                            check_integer_range<to>(static_cast<double>(alt.get()));
                         }
                         return typed_value(alt);
                     }
@@ -517,13 +525,6 @@ namespace sparrow
                             using element_type = nullable<impl::materialized_t<scalar_type>>;
                             if (std::holds_alternative<element_type>(variant))
                             {
-                                const auto& values = get_arrow_proxy().children()[1];
-                                if (!values.children().empty())
-                                {
-                                    // Same for nested types, which only an insertion can check.
-                                    array probe = array_empty_like(array(values.view()));
-                                    insert_element(probe, 0, value);
-                                }
                                 destination[index] = value;
                             }
                             else if (std::holds_alternative<nullable<null_type>>(variant))
@@ -600,9 +601,9 @@ namespace sparrow
                         }
                         else
                         {
-                            const auto typed = convert_to_typed<typed_value>(value);
+                            auto typed = convert_to_typed<typed_value>(value);
                             check_typed_value(destination, typed);
-                            destination[index] = typed;
+                            destination[index] = std::move(typed);
                         }
                     }
                     else

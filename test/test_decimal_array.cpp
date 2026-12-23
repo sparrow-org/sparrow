@@ -398,8 +398,9 @@ namespace sparrow
 
         TEST_CASE("assign with placeholder integer types")
         {
-            constexpr std::size_t precision = 2;
-            constexpr int scale = 1;
+            // static: the captureless lambda odr-uses them, which clang, MSVC and GCC 12 reject otherwise.
+            static constexpr std::size_t precision = 2;
+            static constexpr int scale = 1;
 
             const auto check_type = []<typename INTEGER_TYPE>()
             {

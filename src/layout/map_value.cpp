@@ -182,6 +182,27 @@ namespace sparrow
 }
 
 
+namespace sparrow
+{
+    array map_value::keys_to_array() const
+    {
+        if (p_flat_keys == nullptr)
+        {
+            throw std::invalid_argument("map_value::keys_to_array: the value refers to no data");
+        }
+        return array{p_flat_keys->get_arrow_proxy().view()}.slice(m_index_begin, m_index_end);
+    }
+
+    array map_value::items_to_array() const
+    {
+        if (p_flat_items == nullptr)
+        {
+            throw std::invalid_argument("map_value::items_to_array: the value refers to no data");
+        }
+        return array{p_flat_items->get_arrow_proxy().view()}.slice(m_index_begin, m_index_end);
+    }
+}
+
 #if defined(__cpp_lib_format)
 
 auto std::formatter<sparrow::map_value>::format(const sparrow::map_value& map_value, std::format_context& ctx) const
@@ -204,24 +225,6 @@ namespace sparrow
     {
         os << std::format("{}", value);
         return os;
-    }
-
-    array map_value::keys_to_array() const
-    {
-        if (p_flat_keys == nullptr)
-        {
-            throw std::invalid_argument("map_value::keys_to_array: the value refers to no data");
-        }
-        return array{p_flat_keys->get_arrow_proxy().view()}.slice(m_index_begin, m_index_end);
-    }
-
-    array map_value::items_to_array() const
-    {
-        if (p_flat_items == nullptr)
-        {
-            throw std::invalid_argument("map_value::items_to_array: the value refers to no data");
-        }
-        return array{p_flat_items->get_arrow_proxy().view()}.slice(m_index_begin, m_index_end);
     }
 }
 
