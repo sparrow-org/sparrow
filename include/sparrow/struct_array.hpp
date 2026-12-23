@@ -569,6 +569,14 @@ namespace sparrow
             }
         }
 
+        void throw_if_not_erasable() const
+        {
+            if (this->get_arrow_proxy().offset() != 0)
+            {
+                throw std::logic_error("struct_array::erase_values does not support sliced arrays (non-zero offset)");
+            }
+        }
+
         // data members
         children_type m_children;  ///< Collection of child arrays (fields)
 
