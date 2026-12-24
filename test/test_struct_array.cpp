@@ -21,6 +21,7 @@
 #include "sparrow/layout/array_helper.hpp"
 #include "sparrow/list_array.hpp"
 #include "sparrow/map_array.hpp"
+#include "sparrow/null_array.hpp"
 #include "sparrow/primitive_array.hpp"
 #include "sparrow/struct_array.hpp"
 #include "sparrow/variable_size_binary_array.hpp"
@@ -1002,6 +1003,87 @@ namespace sparrow
             REQUIRE(appended.has_value());
             CHECK_NULLABLE_VARIANT_EQ(appended.value()[0], std::int32_t(2));
             CHECK_NULLABLE_VARIANT_EQ(appended.value()[1], std::uint8_t(2));
+        }
+    }
+
+    TEST_CASE("struct_array nested mutation")
+    {
+        const auto make_struct = [](array child)
+        {
+            std::vector<array> children;
+            children.push_back(std::move(child));
+            return struct_array(std::move(children), true);
+        };
+        const auto make_ints = [](std::vector<std::int32_t> values)
+        {
+            return array(primitive_array<std::int32_t>(std::move(values)));
+        };
+        const auto make_nested = [&]
+        {
+            return make_struct(array(make_struct(make_ints({1, 2}))));
+        };
+
+        SUBCASE("appending a null row")
+        {
+            struct_array arr = make_nested();
+            const struct_array original = make_nested();
+            arr.push_back(make_nullable(struct_value{}, false));
+            REQUIRE_EQ(arr.size(), 3);
+            CHECK(arr[0] == original[0]);
+            CHECK(arr[1] == original[1]);
+            CHECK_FALSE(arr[2].has_value());
+        }
+
+        SUBCASE("appending a default row")
+        {
+            struct_array arr = make_nested();
+            const struct_array expected = make_struct(array(make_struct(make_ints({1, 2, 0}))));
+            arr.resize(3, make_nullable(struct_value{}));
+            CHECK(arr == expected);
+        }
+
+        SUBCASE("inserting in the middle")
+        {
+            struct_array arr = make_nested();
+            const struct_array original = make_nested();
+            arr.insert(std::next(arr.cbegin()), make_nullable(struct_value(original[1].value())));
+            CHECK(arr == make_struct(array(make_struct(make_ints({1, 2, 2})))));
+        }
+
+        SUBCASE("appending to a big string child")
+        {
+            const auto make = [&](std::vector<std::string> values)
+            {
+                return make_struct(array(big_string_array(std::move(values))));
+            };
+            struct_array arr = make({"a", "b"});
+            const struct_array other = make({"c"});
+            arr.push_back(make_nullable(struct_value(other[0].value())));
+            CHECK(arr == make({"a", "b", "c"}));
+        }
+
+        SUBCASE("inserting after a slice shorter than the children")
+        {
+            array arr = array(make_struct(make_ints({1, 2, 3}))).slice(0, 2);
+            const array other(make_struct(make_ints({4})));
+            arr.insert(arr.cend(), other.cbegin(), other.cend());
+            CHECK(arr == array(make_struct(make_ints({1, 2, 4}))));
+        }
+
+        SUBCASE("inserting a view of the array into itself")
+        {
+            array arr(make_nested());
+            const array source = arr.view();
+            arr.insert(arr.cend(), source.cbegin(), source.cend());
+            CHECK(arr == array(make_struct(array(make_struct(make_ints({1, 2, 1, 2}))))));
+        }
+
+        SUBCASE("inserting a view of an array without any buffer into itself")
+        {
+            array arr(make_struct(array(null_array(2))));
+            const array source = arr.view();
+            arr.insert(arr.cend(), source.cbegin(), source.cend());
+            CHECK(arr == array(make_struct(array(null_array(4)))));
         }
     }
 

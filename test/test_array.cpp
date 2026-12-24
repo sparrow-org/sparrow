@@ -23,6 +23,7 @@
 #include "sparrow/utils/contracts.hpp"
 #include "sparrow/utils/nullable.hpp"
 #include "sparrow/utils/sparrow_exception.hpp"
+#include "sparrow/variable_size_binary_array.hpp"
 
 #include "../test/external_array_data_creation.hpp"
 #include "doctest/doctest.h"
@@ -136,6 +137,17 @@ namespace sparrow
                 {
                     CHECK_NULLABLE_VARIANT_EQ(destination[static_cast<std::size_t>(i)], i);
                 }
+            }
+
+            SUBCASE("append_values accepts another layout of the same value type")
+            {
+                array destination(big_string_array(std::vector<std::string>{"a"}));
+                const std::vector<value_type> values{value_type{nullable<std::string>("b")}};
+
+                append_values(destination, values);
+                append_values(destination, std::vector<value_type>{value_type{nullable<std::string>("c")}});
+
+                CHECK(destination == array(big_string_array(std::vector<std::string>{"a", "b", "c"})));
             }
         }
 
@@ -675,6 +687,26 @@ namespace sparrow
                 destination.insert(destination.cbegin() + 1, source.cbegin(), source.cbegin() + 2, 2);
 
                 CHECK_EQ(typed_array, test::make_int_array({1, 1, 2, 1, 2, 2, 3}));
+            }
+
+            SUBCASE("a view of the destination copies the source slice first")
+            {
+                array destination(test::make_int_array({1, 2, 3}));
+                const array source = destination.view();
+
+                destination.insert(destination.cbegin() + 1, source.cbegin(), source.cbegin() + 2, 2);
+
+                CHECK(destination == array(test::make_int_array({1, 1, 2, 1, 2, 2, 3})));
+            }
+
+            SUBCASE("a slice view of the destination copies the source slice first")
+            {
+                array destination(test::make_int_array({1, 2, 3}));
+                const array source = destination.slice_view(1, 3);
+
+                destination.insert(destination.cbegin(), source.cbegin(), source.cend());
+
+                CHECK(destination == array(test::make_int_array({2, 3, 1, 2, 3})));
             }
 
             SUBCASE("different concrete array types with the same data type throw")
