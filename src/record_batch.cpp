@@ -28,20 +28,13 @@ namespace sparrow
         }
     }
 
+    // Both alternatives convert to a reference to the array.
     array* record_batch::get_array_ptr(array_storage_type& storage)
     {
         return std::visit(
-            [](auto&& arg) -> array*
+            [](array& column)
             {
-                using T = std::decay_t<decltype(arg)>;
-                if constexpr (std::is_same_v<T, array>)
-                {
-                    return &arg;
-                }
-                else if constexpr (std::is_same_v<T, std::reference_wrapper<array>>)
-                {
-                    return &arg.get();
-                }
+                return &column;
             },
             storage
         );
@@ -50,17 +43,9 @@ namespace sparrow
     const array* record_batch::get_array_ptr(const array_storage_type& storage)
     {
         return std::visit(
-            [](auto&& arg) -> const array*
+            [](const array& column)
             {
-                using T = std::decay_t<decltype(arg)>;
-                if constexpr (std::is_same_v<T, array>)
-                {
-                    return &arg;
-                }
-                else if constexpr (std::is_same_v<T, std::reference_wrapper<array>>)
-                {
-                    return &arg.get();
-                }
+                return &column;
             },
             storage
         );
@@ -80,21 +65,84 @@ namespace sparrow
         update_array_map_cache();
     }
 
+    template <class MAKE_COLUMN>
+    void
+    record_batch::import_columns(const ArrowArray& arr, const ArrowSchema& sch, bool owns_columns, MAKE_COLUMN make_column)
+    {
+        SPARROW_ASSERT_TRUE(arr.n_children == sch.n_children);
+        const auto column_count = static_cast<size_type>(sch.n_children);
+        const auto start = static_cast<size_type>(arr.offset);
+        const auto end = start + static_cast<size_type>(arr.length);
+        m_name_list.reserve(column_count);
+        m_array_list.reserve(column_count);
+        for (size_type i = 0; i < column_count; ++i)
+        {
+            array column = make_column(i);
+            // An unnamed column is rejected by check_consistency, like an empty name.
+            m_name_list.emplace_back(column.name().value_or(""));
+            if (start != 0 || column.size() != end)
+            {
+                SPARROW_ASSERT_TRUE(end <= column.size());
+                if (owns_columns)
+                {
+                    column.slice_inplace(start, end);
+                }
+                else
+                {
+                    column = column.slice_view(start, end);
+                }
+            }
+            m_array_list.emplace_back(std::move(column));
+        }
+    }
+
+    template <class AS>
+    void record_batch::init(ArrowArray&& arr, AS* sch)
+    {
+        partial_init_from_schema(*sch);
+        import_columns(
+            arr,
+            *sch,
+            true,
+            [&](size_type i)
+            {
+                return array(move_array(*(arr.children[i])), sch->children[i]);
+            }
+        );
+        arr.release(&arr);
+        update_array_map_cache();
+    }
+
+    template <class AA, class AS>
+    void record_batch::init(AA* arr, AS* sch)
+    {
+        partial_init_from_schema(*sch);
+        import_columns(
+            *arr,
+            *sch,
+            false,
+            [&](size_type i)
+            {
+                return array(arr->children[i], sch->children[i]);
+            }
+        );
+        update_array_map_cache();
+    }
+
     record_batch::record_batch(ArrowArray&& arr, ArrowSchema&& sch)
     {
         partial_init_from_schema(sch);
-
-        std::size_t column_size = m_name_list.capacity();
-        for (std::size_t i = 0; i < column_size; ++i)
-        {
-            m_name_list.emplace_back(sch.children[i]->name);
-            m_array_list.emplace_back(array(std::move(*(arr.children[i])), std::move(*(sch.children[i]))));
-            *(arr.children[i]) = make_empty_arrow_array();
-            *(sch.children[i]) = make_empty_arrow_schema();
-        }
+        import_columns(
+            arr,
+            sch,
+            true,
+            [&](size_type i)
+            {
+                return array(move_array(*(arr.children[i])), move_schema(*(sch.children[i])));
+            }
+        );
         arr.release(&arr);
         sch.release(&sch);
-
         update_array_map_cache();
     }
 
@@ -124,15 +172,16 @@ namespace sparrow
         SPARROW_ASSERT_TRUE(owns_arrow_schema(arr));
 
         auto [struct_arr, struct_sch] = extract_arrow_structures(std::move(arr));
-        auto n_children = static_cast<std::size_t>(struct_arr.n_children);
-        m_name_list.reserve(n_children);
-        m_array_list.reserve(n_children);
-        for (std::size_t i = 0; i < n_children; ++i)
-        {
-            array arr(move_array(*(struct_arr.children[i])), move_schema(*(struct_sch.children[i])));
-            m_name_list.push_back(std::string(arr.name().value()));
-            m_array_list.push_back(std::move(arr));
-        }
+        partial_init_from_schema(struct_sch);
+        import_columns(
+            struct_arr,
+            struct_sch,
+            true,
+            [&](size_type i)
+            {
+                return array(move_array(*(struct_arr.children[i])), move_schema(*(struct_sch.children[i])));
+            }
+        );
         update_array_map_cache();
         struct_arr.release(&struct_arr);
         struct_sch.release(&struct_sch);
@@ -314,10 +363,6 @@ namespace sparrow
             auto rg = key_value_view(sch.metadata);
             m_metadata = metadata_type(rg.begin(), rg.end());
         }
-
-        std::size_t column_size = static_cast<std::size_t>(sch.n_children);
-        m_name_list.reserve(column_size);
-        m_array_list.reserve(column_size);
     }
 
     void record_batch::update_array_map_cache()

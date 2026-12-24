@@ -127,6 +127,7 @@ namespace sparrow
                                             }
                                         );
             auto& derived = this->derived_cast();
+            const difference_type count = std::distance(first, last);
             derived.insert_bitmap(
                 sparrow::next(this->bitmap_cbegin(), distance),
                 validity_range.begin(),
@@ -134,12 +135,19 @@ namespace sparrow
             );
 
             const auto value_range = std::ranges::subrange(first, last) | std::views::transform(nullable_get);
-            derived.insert_values(
-                sparrow::next(derived.value_cbegin(), distance),
-                value_range.begin(),
-                value_range.end()
-            );
-            const difference_type count = std::distance(first, last);
+            try
+            {
+                derived.insert_values(
+                    sparrow::next(derived.value_cbegin(), distance),
+                    value_range.begin(),
+                    value_range.end()
+                );
+            }
+            catch (...)
+            {
+                revert_bitmap_insertion(static_cast<size_type>(distance), static_cast<size_type>(count));
+                throw;
+            }
             // The following must be done after modifying the bitmap and values
             this->get_arrow_proxy().set_length(old_size + static_cast<size_t>(count));
             return sparrow::next(this->begin(), distance);
@@ -171,6 +179,18 @@ namespace sparrow
         constexpr void zero_null_values(const inner_value_type& value = inner_value_type());
 
     protected:
+
+        /**
+         * Removes the validity bits inserted for values the layout then refused.
+         */
+        void revert_bitmap_insertion(size_type index, size_type count)
+        {
+            auto& proxy = this->get_arrow_proxy();
+            const auto length = proxy.length();
+            proxy.set_length(length + count);  // The bits are still beyond the current length.
+            proxy.erase_bitmap(index, count);
+            proxy.set_length(length);
+        }
 
         mutable_array_base(arrow_proxy);
         constexpr mutable_array_base(const mutable_array_base&) noexcept = default;
@@ -262,9 +282,23 @@ namespace sparrow
     template <typename T>
     constexpr void mutable_array_base<D>::resize(size_type new_length, const nullable<T>& value)
     {
+        const size_type old_size = this->size();
+        if (new_length < old_size)
+        {
+            erase(sparrow::next(this->cbegin(), new_length), this->cend());
+            return;
+        }
         auto& derived = this->derived_cast();
         derived.resize_bitmap(new_length, value.has_value());
-        derived.resize_values(new_length, value.get());
+        try
+        {
+            derived.resize_values(new_length, value.get());
+        }
+        catch (...)
+        {
+            revert_bitmap_insertion(old_size, new_length - old_size);
+            throw;
+        }
         this->get_arrow_proxy().set_length(new_length);  // Must be done after resizing the bitmap and values
     }
 
@@ -301,7 +335,15 @@ namespace sparrow
         const size_t distance = static_cast<size_t>(std::distance(this->cbegin(), pos));
         auto& derived = this->derived_cast();
         derived.insert_bitmap(sparrow::next(this->bitmap_cbegin(), distance), value.has_value(), count);
-        derived.insert_value(sparrow::next(derived.value_cbegin(), distance), value.get(), count);
+        try
+        {
+            derived.insert_value(sparrow::next(derived.value_cbegin(), distance), value.get(), count);
+        }
+        catch (...)
+        {
+            revert_bitmap_insertion(distance, count);
+            throw;
+        }
         this->get_arrow_proxy().set_length(old_size + count);  // Must be done after resizing the bitmap and values
         return sparrow::next(this->begin(), distance);
     }
@@ -356,6 +398,11 @@ namespace sparrow
         }
         const auto count = static_cast<size_t>(std::distance(first, last));
         auto& derived = this->derived_cast();
+        // Layouts that can refuse an erasure say so before anything is modified.
+        if constexpr (requires { derived.throw_if_not_erasable(); })
+        {
+            derived.throw_if_not_erasable();
+        }
         derived.erase_bitmap(sparrow::next(this->bitmap_cbegin(), first_index), count);
         derived.erase_values(sparrow::next(derived.value_cbegin(), first_index), count);
         this->get_arrow_proxy().set_length(old_size - count);  // Must be done after modifying the bitmap and values

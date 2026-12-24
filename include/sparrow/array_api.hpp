@@ -54,6 +54,7 @@ namespace sparrow
         using size_type = std::size_t;
         using value_type = array_traits::value_type;
         using const_reference = array_traits::const_reference;
+        class reference;
 
         using const_iterator = array_const_iterator;
         using iterator = const_iterator;
@@ -260,6 +261,16 @@ namespace sparrow
         SPARROW_API const_reference operator[](size_type index) const;
 
         /**
+         * Returns an assignable reference to the element at index.
+         *
+         * Writes require mutable Arrow structures created with sparrow. Numeric conversions
+         * follow push_back and resize; const element access and iterators remain read-only.
+         * A value of another type, or a floating point value out of an integer element's range,
+         * throws std::invalid_argument. Union arrays instead add a child for a new type.
+         */
+        [[nodiscard]] SPARROW_API reference operator[](size_type index);
+
+        /**
          * Returns a constant reference to the first element in the container.
          * Calling `front` on an empty array causes undefined behavior.
          *
@@ -321,6 +332,9 @@ namespace sparrow
 
         /**
          * Returns a view of the array. The data is not copied.
+         *
+         * Writing to the source array may invalidate the view, as it may allocate or move
+         * buffers (including a validity buffer on the first null); create a new view afterwards.
          *
          * @return A view of the array.
          */
@@ -435,6 +449,43 @@ namespace sparrow
          */
         SPARROW_API iterator erase(const_iterator first, const_iterator last);
 
+        /**
+         * Appends a copy of \c value to the end of the array.
+         *
+         * @param value The value to append.
+         */
+        SPARROW_API void push_back(const value_type& value);
+
+        /**
+         * Removes the last element of the array.
+         *
+         * Calling pop_back on an empty array causes undefined behavior.
+         */
+        SPARROW_API void pop_back();
+
+        /**
+         * Resizes the array to contain \c new_length elements.
+         *
+         * If the current size is greater than \c new_length, the array is reduced
+         * to its first \c new_length elements. If the current size is less than
+         * \c new_length, additional null values are appended.
+         *
+         * @param new_length The new size of the array.
+         */
+        SPARROW_API void resize(size_type new_length);
+
+        /**
+         * Resizes the array to contain \c new_length elements.
+         *
+         * If the current size is greater than \c new_length, the array is reduced
+         * to its first \c new_length elements. If the current size is less than
+         * \c new_length, additional copies of \c value are appended.
+         *
+         * @param new_length The new size of the array.
+         * @param value The value to initialize the new elements with.
+         */
+        SPARROW_API void resize(size_type new_length, const value_type& value);
+
 
     private:
 
@@ -452,9 +503,65 @@ namespace sparrow
          */
         [[nodiscard]] SPARROW_API const arrow_proxy& get_arrow_proxy() const;
 
+        void set_value(size_type index, const value_type& value);
+
         cloning_ptr<array_wrapper> p_array = nullptr;
 
         friend class detail::array_access;
+    };
+
+    /**
+     * Mutable reference to an array position. Reads are evaluated when converted; assigning
+     * another reference copies its current value, rather than rebinding the destination.
+     * The array must outlive the reference, and its index must remain in range.
+     */
+    class array::reference
+    {
+    public:
+
+        reference(const reference&) noexcept = default;
+        reference(reference&&) noexcept = default;
+
+        SPARROW_API operator const_reference() const;
+        SPARROW_API operator value_type() const;
+        [[nodiscard]] SPARROW_API bool has_value() const;
+
+        explicit operator bool() const
+        {
+            return has_value();
+        }
+
+        SPARROW_API reference& operator=(const value_type& value);
+        SPARROW_API reference& operator=(const reference& rhs);
+        SPARROW_API reference& operator=(reference&& rhs);
+
+        reference& operator=(nullval_t)
+        {
+            return operator=(value_type{nullable<null_type>{}});
+        }
+
+        friend bool operator==(const reference& lhs, const reference& rhs)
+        {
+            return static_cast<const_reference>(lhs) == static_cast<const_reference>(rhs);
+        }
+
+        friend bool operator==(const reference& lhs, const const_reference& rhs)
+        {
+            return static_cast<const_reference>(lhs) == rhs;
+        }
+
+    private:
+
+        reference(array& owner, size_type index) noexcept
+            : p_array(&owner)
+            , m_index(index)
+        {
+        }
+
+        array* p_array;
+        size_type m_index;
+
+        friend class array;
     };
 
     /**
@@ -601,7 +708,11 @@ namespace sparrow
      * ArrowArray and ArrowSchema before this call.
      */
     template <layout_or_array A>
-    std::pair<ArrowArray, ArrowSchema> extract_arrow_structures(A&& a);
+    std::pair<ArrowArray, ArrowSchema> extract_arrow_structures(A&& a)
+    {
+        arrow_proxy& proxy = detail::array_access::get_arrow_proxy(a);
+        return std::make_pair(proxy.extract_array(), proxy.extract_schema());
+    }
 
     // Implementation
 

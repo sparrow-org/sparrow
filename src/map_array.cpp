@@ -224,6 +224,8 @@ namespace sparrow
         // validity buffer is the current one, moved in below.
         auto flags = proxy.flags();
         flags.insert(ArrowFlag::MAP_KEYS_SORTED);
+        // Not the bitmap size: a multi-row insertion already holds the bits of rows still to come.
+        const auto row_count = list_offsets.size() - 1;
         map_array replacement(create_proxy_impl(
             std::move(keys_array),
             std::move(items_array),
@@ -245,14 +247,13 @@ namespace sparrow
         // nullable references and bitmap iterators can already be live when a rebuild starts.
         // Keep their bitmap storage alive across the commit, and restore it if refreshing the
         // staged proxy fails before the noexcept move.
-        const auto bitmap_size = proxy.bitmap()->size();
         auto& bitmap = proxy.get_array_private_data()->buffers()[0];
         auto& staged_proxy = replacement.get_arrow_proxy();
         auto* staged_data = staged_proxy.get_array_private_data();
         staged_data->set_buffer(0, std::move(bitmap));
         try
         {
-            staged_proxy.slice_inplace(0, bitmap_size);
+            staged_proxy.slice_inplace(0, row_count);
         }
         catch (...)
         {
@@ -302,8 +303,8 @@ namespace sparrow
             }
 
             return {
-                .keys=snapshot_array(make_array_view(*map.raw_keys_array())),
-                .items=snapshot_array(make_array_view(*map.raw_items_array()))
+                .keys=snapshot_array(*map.raw_keys_array()),
+                .items=snapshot_array(*map.raw_items_array())
             };
         }
 

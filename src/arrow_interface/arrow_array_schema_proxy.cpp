@@ -47,21 +47,34 @@ namespace sparrow
 
     arrow_proxy arrow_proxy::view() const
     {
+        impl_tag tag{m_is_dictionary_immutable, m_schema_state, m_parent_schema};
         if (m_array_is_immutable && !m_schema_is_immutable)
         {
-            return arrow_proxy(const_cast<ArrowArray*>(&array_without_sanitize()), &schema_without_sanitize());
+            return arrow_proxy(
+                &array_without_sanitize(),
+                const_cast<ArrowSchema*>(&schema_without_sanitize()),
+                std::move(tag)
+            );
         }
         else if (!m_array_is_immutable && m_schema_is_immutable)
         {
-            return arrow_proxy(&array_without_sanitize(), const_cast<ArrowSchema*>(&schema_without_sanitize()));
+            return arrow_proxy(
+                const_cast<ArrowArray*>(&array_without_sanitize()),
+                &schema_without_sanitize(),
+                std::move(tag)
+            );
         }
         else if (m_array_is_immutable && m_schema_is_immutable)
         {
-            return arrow_proxy(&array_without_sanitize(), &schema_without_sanitize());
+            return arrow_proxy(&array_without_sanitize(), &schema_without_sanitize(), std::move(tag));
         }
         else
         {
-            return arrow_proxy(const_cast<ArrowArray*>(&array()), const_cast<ArrowSchema*>(&schema()));
+            return arrow_proxy(
+                const_cast<ArrowArray*>(&array()),
+                const_cast<ArrowSchema*>(&schema()),
+                std::move(tag)
+            );
         }
     }
 
@@ -150,7 +163,24 @@ namespace sparrow
                 );
             }
         }
+        if (m_dictionary != nullptr && is_created_with_sparrow() && !m_array_is_immutable
+            && !m_schema_is_immutable)
+        {
+            if (!m_schema_state)
+            {
+                m_schema_state = std::make_shared<ArrowSchema*>(&schema_without_sanitize());
+            }
+            m_dictionary->m_parent_schema = m_schema_state;
+        }
         sanitize_schema();
+    }
+
+    void arrow_proxy::rebind_schema() noexcept
+    {
+        if (m_schema_state && *m_schema_state != &schema_without_sanitize())
+        {
+            *m_schema_state = &schema_without_sanitize();
+        }
     }
 
     void arrow_proxy::reset()
@@ -199,7 +229,7 @@ namespace sparrow
     }
 
     arrow_proxy::arrow_proxy(ArrowArray&& array, const ArrowSchema* schema)
-        : arrow_proxy(std::move(array), const_cast<ArrowSchema*>(schema), impl_tag{})
+        : arrow_proxy(std::move(array), schema, impl_tag{})
     {
     }
 
@@ -261,6 +291,8 @@ namespace sparrow
         , m_buffers(std::move(other.m_buffers))
         , m_children(std::move(other.m_children))
         , m_dictionary(std::move(other.m_dictionary))
+        , m_schema_state(std::move(other.m_schema_state))
+        , m_parent_schema(std::move(other.m_parent_schema))
         , m_array_is_immutable(other.m_array_is_immutable)
         , m_schema_is_immutable(other.m_schema_is_immutable)
         , m_is_dictionary_immutable(other.m_is_dictionary_immutable)
@@ -269,6 +301,7 @@ namespace sparrow
         , m_null_bitmap(std::move(other.m_null_bitmap))
         , m_const_bitmap(std::move(other.m_const_bitmap))
     {
+        rebind_schema();
         other.m_array = {};
         other.m_schema = {};
         other.reset();
@@ -445,6 +478,14 @@ namespace sparrow
         array_without_sanitize().n_buffers = static_cast<int64_t>(n_buffers);
         arrow_array_private_data* private_data = get_array_private_data();
         private_data->resize_buffers(n_buffers);
+        // The mutable bitmap points to the first buffer object, which growing the list may have moved.
+        if (m_null_bitmap.has_value() && n_buffers > bitmap_buffer_index)
+        {
+            const auto size = m_null_bitmap->size();
+            const auto offset = static_cast<size_t>(m_null_bitmap->offset());
+            const auto null_count = m_null_bitmap->null_count();
+            m_null_bitmap.emplace(&private_data->buffers()[bitmap_buffer_index], size, offset, null_count);
+        }
         update_buffers();
     }
 
@@ -678,6 +719,7 @@ namespace sparrow
 
     void arrow_proxy::remove_dictionary()
     {
+        m_schema_state.reset();
         if (get_array_private_data()->has_dictionary_ownership())
         {
             ArrowArray* current_array_dictionary = array_without_sanitize().dictionary;
@@ -866,8 +908,17 @@ namespace sparrow
         std::swap(m_buffers, other.m_buffers);
         std::swap(m_children, other.m_children);
         std::swap(m_dictionary, other.m_dictionary);
+        std::swap(m_schema_state, other.m_schema_state);
+        std::swap(m_parent_schema, other.m_parent_schema);
+        std::swap(m_array_is_immutable, other.m_array_is_immutable);
+        std::swap(m_schema_is_immutable, other.m_schema_is_immutable);
+        std::swap(m_is_dictionary_immutable, other.m_is_dictionary_immutable);
+        std::swap(m_children_array_immutable, other.m_children_array_immutable);
+        std::swap(m_children_schema_immutable, other.m_children_schema_immutable);
         std::swap(m_null_bitmap, other.m_null_bitmap);
         std::swap(m_const_bitmap, other.m_const_bitmap);
+        rebind_schema();
+        other.rebind_schema();
     }
 
     void arrow_proxy::resize_bitmap(size_t new_size, bool value)
@@ -1005,7 +1056,7 @@ namespace sparrow
         ar.length = static_cast<int64_t>(new_length);
         ar.release = empty_release_arrow_array;
 
-        arrow_proxy ap{std::move(ar), std::move(as)};
+        arrow_proxy ap{std::move(ar), std::move(as), impl_tag{m_is_dictionary_immutable, {}, m_parent_schema}};
         if (has_bitmap(data_type()))
         {
             const auto& bitmap_buffer = ap.buffers()[bitmap_buffer_index];
@@ -1060,32 +1111,25 @@ namespace sparrow
 
     void arrow_proxy::sanitize_schema()
     {
+        const auto add_nullable_flag = [](ArrowSchema& schema)
+        {
+            constexpr auto nullable_flag = static_cast<int64_t>(ArrowFlag::NULLABLE);
+            // Views share these C structures: even rewriting an unchanged flag would race.
+            if ((schema.flags & nullable_flag) == 0)
+            {
+                schema.flags |= nullable_flag;
+            }
+        };
         if (is_created_with_sparrow() && !m_schema_is_immutable && !m_array_is_immutable)
         {
-            // Only write a missing flag, found by testing the raw bit: proxies built over shared
-            // structures (views, children) then sanitize without writing or allocating, so building
-            // them concurrently is safe.
-            const auto add_nullable_flag = [](arrow_proxy& p)
+            if (null_count() != 0 || (m_dictionary != nullptr && m_dictionary->null_count() != 0))
             {
-                if ((std::as_const(p).schema_without_sanitize().flags
-                     & static_cast<int64_t>(ArrowFlag::NULLABLE))
-                    == 0)
-                {
-                    auto new_flags = p.flags();
-                    new_flags.insert(ArrowFlag::NULLABLE);
-                    p.set_flags(new_flags);
-                }
-            };
-            bool has_nulls = null_count() != 0;
-            if (m_dictionary != nullptr && m_dictionary->null_count() != 0)
-            {
-                add_nullable_flag(*m_dictionary);
-                has_nulls = true;
+                add_nullable_flag(schema_without_sanitize());
             }
-            if (has_nulls)
-            {
-                add_nullable_flag(*this);
-            }
+        }
+        if (const auto parent = m_parent_schema.lock(); parent && null_count() != 0)
+        {
+            add_nullable_flag(**parent);
         }
     }
 
@@ -1124,6 +1168,25 @@ namespace sparrow
     bool arrow_proxy::is_schema_const() const
     {
         return m_schema_is_immutable;
+    }
+
+    void arrow_proxy::materialize_bitmap()
+    {
+        if (!m_null_bitmap.has_value() || m_null_bitmap->data() != nullptr || m_null_bitmap->size() == 0)
+        {
+            return;
+        }
+        // Clearing a bit allocates the buffer, setting it again restores the all-valid state.
+        m_null_bitmap->set(0, false);
+        m_null_bitmap->set(0, true);
+        update_buffers();
+        // Mirror the mutable view: ArrowArray::length may lag behind it in the middle of a mutation.
+        m_const_bitmap = const_bitmap_type(
+            m_null_bitmap->data(),
+            m_null_bitmap->size(),
+            static_cast<size_t>(m_null_bitmap->offset()),
+            m_null_bitmap->null_count()
+        );
     }
 
     void arrow_proxy::create_bitmap_view(std::optional<size_t> null_count)

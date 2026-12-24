@@ -422,6 +422,11 @@ namespace sparrow
          */
         constexpr void throw_if_sliced_for_mutation(const char* operation) const;
 
+        void throw_if_not_erasable() const
+        {
+            throw_if_sliced_for_mutation("list array erase");
+        }
+
         [[nodiscard]] constexpr value_iterator value_begin();
         [[nodiscard]] constexpr value_iterator value_end();
         [[nodiscard]] constexpr const_value_iterator value_cbegin() const;
@@ -429,6 +434,17 @@ namespace sparrow
 
         // Inserts `count` copies of value's flat elements into the flat array at flat_pos.
         // No-op if value.size() == 0.
+    public:
+
+        /**
+         * Checks that \c value can be written into this array.
+         *
+         * @exception std::invalid_argument If the type of its elements differs from the child type.
+         */
+        void check_value_type(const list_value& value) const;
+
+    protected:
+
         constexpr void insert_flat_elements(size_type flat_pos, const list_value& value, size_type count);
 
         // Erases flat_count consecutive flat elements starting at flat_begin.
@@ -899,6 +915,13 @@ namespace sparrow
         using self_type = fixed_sized_list_array;
         using inner_types = array_inner_types<self_type>;
         using base_type = list_array_crtp_base<self_type>;
+
+        /**
+         * Checks that \c value can be written into this array.
+         *
+         * @exception std::invalid_argument If its size or element type differs from the array's.
+         */
+        void check_value_type(const list_value& value) const;
         using list_size_type = inner_types::list_size_type;
         using size_type = typename base_type::size_type;
         using value_iterator = typename base_type::value_iterator;
@@ -1155,7 +1178,7 @@ namespace sparrow
         {
             return;
         }
-        SPARROW_ASSERT_TRUE(value.flat_array() != nullptr);
+        this->check_value_type(value);
         array& flat_array = *raw_flat_array();
         flat_array.insert(
             flat_array.cbegin() + static_cast<std::ptrdiff_t>(flat_pos),
@@ -1163,6 +1186,56 @@ namespace sparrow
             value.flat_array()->cbegin() + static_cast<std::ptrdiff_t>(value.end_index()),
             count
         );
+    }
+
+    namespace detail
+    {
+        // Full type equality, nested children and extension names included: array::insert asserts
+        // on any difference, possibly after its caller has already started to mutate.
+        [[nodiscard]] inline bool same_arrow_type(const arrow_proxy& lhs, const arrow_proxy& rhs)
+        {
+            const auto extension_name = [](const arrow_proxy& proxy) -> std::string_view
+            {
+                if (const auto metadata = proxy.metadata())
+                {
+                    for (const auto& [key, value] : *metadata)
+                    {
+                        if (key == "ARROW:extension:name")
+                        {
+                            return value;
+                        }
+                    }
+                }
+                return {};
+            };
+
+            const auto& lhs_dictionary = lhs.dictionary();
+            const auto& rhs_dictionary = rhs.dictionary();
+            if (lhs.format() != rhs.format() || extension_name(lhs) != extension_name(rhs)
+                || static_cast<bool>(lhs_dictionary) != static_cast<bool>(rhs_dictionary)
+                || (lhs_dictionary && !same_arrow_type(*lhs_dictionary, *rhs_dictionary)))
+            {
+                return false;
+            }
+            return std::ranges::equal(lhs.children(), rhs.children(), same_arrow_type);
+        }
+    }
+
+    template <class DERIVED>
+    void list_array_crtp_base<DERIVED>::check_value_type(const list_value& value) const
+    {
+        if (value.size() == 0)
+        {
+            return;
+        }
+        SPARROW_ASSERT_TRUE(value.flat_array() != nullptr);
+        if (!detail::same_arrow_type(
+                detail::array_access::get_arrow_proxy(*raw_flat_array()),
+                detail::array_access::get_arrow_proxy(*value.flat_array())
+            ))
+        {
+            throw std::invalid_argument("list array: value type does not match the child type");
+        }
     }
 
     template <class DERIVED>
@@ -1207,6 +1280,17 @@ namespace sparrow
     {
         DERIVED& derived = static_cast<DERIVED&>(*this);
         const auto idx = static_cast<size_type>(std::distance(this->value_cbegin(), pos));
+        if constexpr (std::forward_iterator<InputIt>)
+        {
+            // Check the whole range first: a rejected value must not leave the earlier ones behind.
+            for (auto it = first; it != last; ++it)
+            {
+                if (const list_value& value = *it; value.size() != 0)
+                {
+                    derived.check_value_type(value);
+                }
+            }
+        }
         size_type count = 0;
         for (auto it = first; it != last; ++it, ++count)
         {
@@ -1482,6 +1566,7 @@ namespace sparrow
         using mutable_offset_type = std::remove_const_t<offset_type>;
 
         this->throw_if_sliced_for_mutation("list_array_impl::replace_value");
+        this->check_value_type(value);
         const size_type new_size = value.size();
         SPARROW_ASSERT_TRUE(std::in_range<mutable_offset_type>(new_size));
 
@@ -1818,6 +1903,13 @@ namespace sparrow
             {
                 return sparrow::next(this->value_begin(), static_cast<std::ptrdiff_t>(idx));
             }
+            for (auto it = first; it != last; ++it)
+            {
+                if (const list_value& value = *it; value.size() != 0)
+                {
+                    this->check_value_type(value);
+                }
+            }
             size_type inserted_count = 0;
             // Temporarily extend logical length once for the whole bulk insertion.
             proxy.set_length(original_size + count);
@@ -1899,6 +1991,7 @@ namespace sparrow
         using mutable_size_type = std::remove_const_t<list_size_type>;
 
         this->throw_if_sliced_for_mutation("list_view_array_impl::replace_value");
+        this->check_value_type(value);
 
         SPARROW_ASSERT_TRUE(std::in_range<mutable_offset_type>(value.size()));
         SPARROW_ASSERT_TRUE(std::in_range<mutable_size_type>(value.size()));
@@ -1981,14 +2074,36 @@ namespace sparrow
     fixed_sized_list_array::insert_value(const_value_iterator pos, const list_value& value, size_type count)
         -> value_iterator
     {
-        SPARROW_ASSERT_TRUE(value.size() == m_list_size);
+        // A null value comes without elements, but its slot still takes m_list_size child ones.
+        const bool is_empty_null = value.size() == 0 && m_list_size != 0;
+        SPARROW_ASSERT_TRUE(is_empty_null || value.size() == m_list_size);
         const auto idx = static_cast<size_type>(std::distance(this->value_cbegin(), pos));
 
         this->throw_if_sliced_for_mutation("fixed_sized_list_array::insert_value");
 
         const size_type flat_insert_pos = flat_element_count(idx);
 
-        this->insert_flat_elements(flat_insert_pos, value, count);
+        if (is_empty_null)
+        {
+            array& flat_array = *this->raw_flat_array();
+            const auto old_size = flat_array.size();
+            const auto padding = static_cast<std::ptrdiff_t>(flat_element_count(count));
+            flat_array.resize(old_size + static_cast<size_type>(padding));
+            if (flat_insert_pos != old_size)
+            {
+                // Arrays only grow with nulls at the end: copy them into place.
+                flat_array.insert(
+                    flat_array.cbegin() + static_cast<std::ptrdiff_t>(flat_insert_pos),
+                    flat_array.cbegin() + static_cast<std::ptrdiff_t>(old_size),
+                    flat_array.cend()
+                );
+                flat_array.erase(flat_array.cend() - padding, flat_array.cend());
+            }
+        }
+        else
+        {
+            this->insert_flat_elements(flat_insert_pos, value, count);
+        }
 
         return sparrow::next(this->value_begin(), static_cast<std::ptrdiff_t>(idx));
     }
@@ -2009,9 +2124,8 @@ namespace sparrow
 
     inline void fixed_sized_list_array::replace_value(size_type index, const list_value& value)
     {
-        SPARROW_ASSERT_TRUE(value.size() == m_list_size);
-
         this->throw_if_sliced_for_mutation("fixed_sized_list_array::replace_value");
+        this->check_value_type(value);
 
         if (m_list_size == 0)
         {
@@ -2030,6 +2144,15 @@ namespace sparrow
         const size_type flat_index = flat_element_count(index);
         this->erase_flat_elements(flat_index, static_cast<size_type>(m_list_size));
         this->insert_flat_elements(flat_index, list_value{source, value.begin_index(), value.end_index()}, 1);
+    }
+
+    inline void fixed_sized_list_array::check_value_type(const list_value& value) const
+    {
+        if (value.size() != m_list_size)
+        {
+            throw std::invalid_argument("fixed_sized_list_array: value size does not match the list size");
+        }
+        base_type::check_value_type(value);
     }
 
     template <validity_bitmap_input R, input_metadata_container METADATA_RANGE>

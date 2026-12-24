@@ -106,12 +106,6 @@ namespace sparrow
         return detail::array_access::get_arrow_proxy(a).extract_schema();
     }
 
-    template <layout_or_array A>
-    std::pair<ArrowArray, ArrowSchema> extract_arrow_structures(A&& a)
-    {
-        arrow_proxy& proxy = detail::array_access::get_arrow_proxy(a);
-        return std::make_pair(proxy.extract_array(), proxy.extract_schema());
-    }
 }
 
 #if defined(__cpp_lib_format)
@@ -130,9 +124,25 @@ struct std::formatter<sparrow::array>
     iterator format(const sparrow::array& ar, std::format_context& ctx) const;
 };
 
+template <>
+struct std::formatter<sparrow::array::reference> : std::formatter<sparrow::array::const_reference>
+{
+    auto format(const sparrow::array::reference& reference, std::format_context& ctx) const
+    {
+        const auto value = static_cast<sparrow::array::const_reference>(reference);
+        return std::formatter<sparrow::array::const_reference>::format(value, ctx);
+    }
+};
+
 namespace sparrow
 {
     inline std::ostream& operator<<(std::ostream& os, const array& value)
+    {
+        os << std::format("{}", value);
+        return os;
+    }
+
+    inline std::ostream& operator<<(std::ostream& os, const array::reference& value)
     {
         os << std::format("{}", value);
         return os;

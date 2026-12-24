@@ -20,6 +20,7 @@
 #include "sparrow/arrow_interface/arrow_array_schema_proxy.hpp"
 #include "sparrow/buffer/dynamic_bitset.hpp"
 #include "sparrow/c_interface.hpp"
+#include "sparrow/primitive_array.hpp"
 #include "sparrow/utils/metadata.hpp"
 
 #include "arrow_array_schema_creation.hpp"
@@ -69,6 +70,45 @@ TEST_SUITE("ArrowArrowSchemaProxy")
             CHECK(proxy.is_schema_const());
             array.release(const_cast<ArrowArray*>(&array));
             schema.release(const_cast<ArrowSchema*>(&schema));
+        }
+    }
+
+    TEST_CASE("owned arrays preserve borrowed schema constness")
+    {
+        for (const std::int64_t null_count : {0, -1})
+        {
+            CAPTURE(null_count);
+            sparrow::primitive_array<std::int32_t> values(std::vector<std::int32_t>{1, 2});
+            get_arrow_schema(values)->flags = 0;
+            const ArrowSchema schema = *get_arrow_schema(std::as_const(values));
+            ArrowArray array = extract_arrow_array(std::move(values));
+            array.null_count = null_count;
+
+            sparrow::arrow_proxy proxy(std::move(array), &schema);
+            CHECK_FALSE(proxy.is_array_const());
+            CHECK(proxy.is_schema_const());
+            CHECK_EQ(std::as_const(proxy).schema().flags, 0);
+            CHECK_EQ(proxy.null_count(), null_count);
+            CHECK_THROWS_AS(proxy.set_flags({sparrow::ArrowFlag::NULLABLE}), sparrow::arrow_proxy_exception);
+            CHECK_THROWS_AS(proxy.schema(), sparrow::arrow_proxy_exception);
+
+            auto view = proxy.view();
+            CHECK_FALSE(view.is_array_const());
+            CHECK(view.is_schema_const());
+            CHECK_EQ(std::as_const(view).schema().flags, 0);
+            CHECK_THROWS_AS(view.set_flags({sparrow::ArrowFlag::NULLABLE}), sparrow::arrow_proxy_exception);
+            auto assigned = proxy;
+            assigned = std::move(proxy);
+            CHECK_FALSE(assigned.is_array_const());
+            CHECK(assigned.is_schema_const());
+            CHECK_THROWS_AS(assigned.set_flags({sparrow::ArrowFlag::NULLABLE}), sparrow::arrow_proxy_exception);
+
+            auto copied = assigned.view();
+            copied = assigned;
+            CHECK_FALSE(copied.is_array_const());
+            CHECK_FALSE(copied.is_schema_const());
+            copied.set_flags({sparrow::ArrowFlag::NULLABLE});
+            CHECK_EQ(schema.flags, 0);
         }
     }
 
@@ -838,6 +878,142 @@ TEST_SUITE("ArrowArrowSchemaProxy")
             schema_dict.release(&schema_dict);
             array.release(const_cast<ArrowArray*>(&array));
             schema.release(const_cast<ArrowSchema*>(&schema));
+        }
+    }
+
+    TEST_CASE("immutable dictionaries preserve their schemas across views and moves")
+    {
+        constexpr auto nullable_flag = static_cast<std::int64_t>(sparrow::ArrowFlag::NULLABLE);
+        for (const std::int64_t null_count : {0, -1})
+        {
+            CAPTURE(null_count);
+            sparrow::primitive_array<std::int32_t> values(std::vector<std::int32_t>{10, 20});
+            auto [dictionary_array, dictionary_schema] = get_arrow_structures(values);
+            dictionary_array->null_count = null_count;
+            dictionary_schema->flags = 0;
+            const ArrowSchema borrowed_schema = *dictionary_schema;
+
+            sparrow::primitive_array<std::int32_t> keys(std::vector<std::int32_t>{0, 1, 0});
+            auto [array, schema] = extract_arrow_structures(std::move(keys));
+            schema.flags = 0;
+            sparrow::arrow_proxy proxy(std::move(array), std::move(schema));
+            proxy.set_dictionary(static_cast<const ArrowArray*>(dictionary_array), &borrowed_schema);
+            REQUIRE(proxy.dictionary());
+            CHECK(proxy.dictionary()->is_array_const());
+            CHECK(proxy.dictionary()->is_schema_const());
+            CHECK_THROWS_AS(proxy.dictionary()->set_null_count(0), sparrow::arrow_proxy_exception);
+
+            auto moved = std::move(proxy);
+            auto assigned = moved;
+            assigned = std::move(moved);
+            const auto& shared = std::as_const(assigned);
+            const auto expected_flags = null_count == 0 ? 0 : nullable_flag;
+            CHECK_EQ(shared.schema().flags, expected_flags);
+            CHECK_EQ(shared.dictionary()->null_count(), null_count);
+
+            std::atomic<std::size_t> failures{0};
+            sparrow::test::run_concurrently(
+                [&](int)
+                {
+                    for (int i = 0; i < 200; ++i)
+                    {
+                        const auto view = shared.view();
+                        const auto slice = shared.slice_view(0, 1);
+                        if (view.schema().flags != expected_flags || slice.schema().flags != expected_flags
+                            || !view.dictionary()->is_schema_const() || !view.dictionary()->is_array_const()
+                            || !slice.dictionary()->is_schema_const() || !slice.dictionary()->is_array_const()
+                            || view.dictionary()->null_count() != null_count
+                            || slice.dictionary()->null_count() != null_count
+                            || std::as_const(*view.dictionary()).schema().flags != 0
+                            || std::as_const(*slice.dictionary()).schema().flags != 0)
+                        {
+                            ++failures;
+                        }
+                    }
+                }
+            );
+            CHECK_EQ(failures.load(), 0);
+            CHECK_EQ(borrowed_schema.flags, 0);
+
+            const ArrowSchema parent_schema = shared.schema();
+            ArrowArray parent_array = assigned.extract_array();
+            const sparrow::arrow_proxy const_schema_parent(std::move(parent_array), &parent_schema);
+            REQUIRE(const_schema_parent.dictionary());
+            CHECK(const_schema_parent.dictionary()->is_array_const());
+            CHECK(const_schema_parent.dictionary()->is_schema_const());
+            CHECK_EQ(std::as_const(*const_schema_parent.dictionary()).schema().flags, 0);
+        }
+    }
+
+    TEST_CASE("dictionary mutations update parent schemas through moves and views")
+    {
+        for (const bool borrowed : {false, true})
+        {
+            for (const bool through_view : {false, true})
+            {
+                CAPTURE(borrowed);
+                CAPTURE(through_view);
+                sparrow::primitive_array<std::int32_t> values(std::vector<std::int32_t>{10, 20});
+                auto [dictionary_array, dictionary_schema] = get_arrow_structures(values);
+                dictionary_schema->flags = 0;
+
+                sparrow::primitive_array<std::int32_t> keys(std::vector<std::int32_t>{0, 1, 0});
+                auto [array, schema] = extract_arrow_structures(std::move(keys));
+                schema.flags = 0;
+                sparrow::arrow_proxy proxy(std::move(array), std::move(schema));
+                if (borrowed)
+                {
+                    proxy.set_dictionary(dictionary_array, dictionary_schema);
+                }
+                else
+                {
+                    auto [owned_array, owned_schema] = extract_arrow_structures(std::move(values));
+                    proxy.set_dictionary(std::move(owned_array), std::move(owned_schema));
+                }
+                CHECK_FALSE(proxy.flags().contains(sparrow::ArrowFlag::NULLABLE));
+
+                auto& dictionary = *proxy.dictionary();
+                auto dictionary_view = dictionary.view();
+                auto moved = std::move(proxy);
+                auto assigned = moved;
+                assigned = std::move(moved);
+
+                REQUIRE(dictionary.bitmap().has_value());
+                dictionary.bitmap()->set(0, false);
+                dictionary.update_buffers();  // The first null may allocate a validity buffer.
+                if (through_view)
+                {
+                    dictionary_view.set_null_count(1);
+                }
+                else
+                {
+                    dictionary.set_null_count(1);
+                }
+
+                const auto& shared = std::as_const(assigned);
+                constexpr auto nullable_flag = static_cast<std::int64_t>(sparrow::ArrowFlag::NULLABLE);
+                CHECK_EQ(shared.array().null_count, 0);
+                CHECK_EQ(shared.schema().flags & nullable_flag, nullable_flag);
+                CHECK_EQ(std::as_const(dictionary).schema().flags & nullable_flag, nullable_flag);
+
+                std::atomic<std::size_t> failures{0};
+                sparrow::test::run_concurrently(
+                    [&](int)
+                    {
+                        for (int i = 0; i < 200; ++i)
+                        {
+                            const auto view = shared.view();
+                            if ((shared.schema().flags & nullable_flag) == 0
+                                || (view.schema().flags & nullable_flag) == 0
+                                || view.dictionary()->null_count() != 1)
+                            {
+                                ++failures;
+                            }
+                        }
+                    }
+                );
+                CHECK_EQ(failures.load(), 0);
+            }
         }
     }
 

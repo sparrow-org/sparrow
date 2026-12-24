@@ -1257,5 +1257,375 @@ namespace sparrow
                 CHECK_FALSE(arr[1].has_value());
             }
         }
+
+        // Writes go through array::operator[] (the layout's assign() is private); every step is
+        // verified with the typed layout, which reads the view and variadic buffers directly.
+        template <class Layout, class V>
+        void check_view_writes(const std::vector<nullable<V>>& initial, const std::vector<V>& values)
+        {
+            auto expected = initial;
+            Layout layout(expected);
+            const auto matches = [&]
+            {
+                if (layout.size() != expected.size())
+                {
+                    return false;
+                }
+                for (std::size_t i = 0; i < expected.size(); ++i)
+                {
+                    const auto actual = std::as_const(layout)[i];
+                    if (actual.has_value() != expected[i].has_value())
+                    {
+                        return false;
+                    }
+                    if (actual.has_value() && !std::ranges::equal(actual.value(), expected[i].value()))
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            };
+            REQUIRE(matches());  // also covers a null element in the nullable-range constructor
+            REQUIRE_EQ(layout.null_count(), 1);
+
+            array borrowed(&layout);
+            const auto write = [&](std::size_t i, const V& v)
+            {
+                borrowed[i] = array::value_type(nullable<V>(v));
+                expected[i] = nullable<V>(v);
+                CHECK(matches());
+            };
+            write(0, values[3]);  // inline -> out-of-line (first variadic buffer index)
+            write(3, values[0]);  // out-of-line -> inline
+            write(3, values[4]);  // inline -> out-of-line again
+            write(4, values[2]);  // shrink in place: later offsets must follow
+            write(4, values[4]);  // grow in place: later offsets must follow
+            write(1, values[3]);  // null -> valid
+            borrowed[2] = nullval;
+            expected[2] = nullable<V>{};
+            CHECK(matches());
+            CHECK_EQ(layout.null_count(), 1);
+
+            Layout copy(layout);
+            CHECK_EQ(copy, layout);
+        }
+
+        TEST_CASE("view arrays keep their buffers consistent when written through array")
+        {
+            using bytes = std::vector<byte_t>;
+            const auto blob = [](std::size_t n, int seed)
+            {
+                bytes out;
+                for (std::size_t i = 0; i < n; ++i)
+                {
+                    out.push_back(byte_t(seed + static_cast<int>(i)));
+                }
+                return out;
+            };
+
+            const std::vector<std::string> strings{
+                "tiny",
+                "twelve chars",
+                "a string longer than twelve",
+                "a string that is longer than twelve bytes",
+                "another long string for the variadic buffer",
+                "short again"
+            };
+            using ns = nullable<std::string>;
+            check_view_writes<string_view_array, std::string>(
+                {ns(strings[0]), ns{}, ns(strings[1]), ns(strings[2]), ns(strings[3]), ns(strings[4])},
+                strings
+            );
+
+            const std::vector<bytes> blobs{blob(3, 1), blob(12, 20), blob(14, 40), blob(30, 60), blob(45, 90), blob(20, 120)};
+            using nb = nullable<bytes>;
+            check_view_writes<binary_view_array, bytes>(
+                {nb(blobs[0]), nb{}, nb(blobs[1]), nb(blobs[2]), nb(blobs[3]), nb(blobs[4])},
+                blobs
+            );
+        }
+
+        TEST_CASE("view arrays honor the offset and keep data intact across mutations")
+        {
+            // Long values, so that everything goes through the variadic buffer.
+            const std::vector<std::string> s{
+                "value zero, longer than twelve",
+                "value one, longer than twelve",
+                "value two, longer than twelve",
+                "value three, longer than twelve",
+                "value four, longer than twelve"
+            };
+            const auto make = [](const std::vector<std::string>& v)
+            {
+                return array(string_view_array(std::vector<nullable<std::string>>(v.begin(), v.end())));
+            };
+            const auto value = [](const std::string& v)
+            {
+                return array::value_type(nullable<std::string>(v));
+            };
+
+            SUBCASE("sliced reads and writes address the slice")
+            {
+                const array parent = make({s[0], s[1], s[2]});
+                array slice = parent.slice(1, 3);
+                CHECK_EQ(slice, make({s[1], s[2]}));
+                slice[0] = value(s[4]);
+                CHECK_EQ(slice, make({s[4], s[2]}));
+                slice[1] = value("short");
+                CHECK_EQ(slice, make({s[4], "short"}));
+                CHECK_EQ(parent, make({s[0], s[1], s[2]}));
+            }
+
+            SUBCASE("sliced insert and erase")
+            {
+                array slice = make({s[0], s[1], s[2], s[3]}).slice(1, 3);
+                const array extra = make({s[4]});
+                slice.insert(slice.cbegin() + 1, extra.cbegin(), extra.cend());
+                CHECK_EQ(slice, make({s[1], s[4], s[2]}));
+                slice.erase(slice.cbegin());
+                CHECK_EQ(slice, make({s[4], s[2]}));
+            }
+
+            SUBCASE("insert in the middle does not move existing data")
+            {
+                array arr = make({s[0], s[1], s[2]});
+                const array extra = make({s[3]});
+                arr.insert(arr.cbegin() + 1, extra.cbegin(), extra.cend());
+                CHECK_EQ(arr, make({s[0], s[3], s[1], s[2]}));
+            }
+
+            SUBCASE("erase when data is not in element order")
+            {
+                // Element 0 becomes long after the others: its data sits at the end of the buffer.
+                array arr = make({"short", s[1], s[2]});
+                arr[0] = value(s[0]);
+                arr.erase(arr.cbegin() + 1);
+                CHECK_EQ(arr, make({s[0], s[2]}));
+            }
+        }
+
+        TEST_CASE("view arrays with several or no data buffers can be mutated")
+        {
+            const std::vector<std::string> s{"first long string, buffer zero", "second long string, buffer one"};
+            const auto make = [](const std::vector<std::string>& values, bool long_values)
+            {
+                u8_buffer<std::uint8_t> views(values.size() * 16);
+                std::fill_n(views.data(), views.size(), std::uint8_t{0});
+                std::vector<u8_buffer<std::uint8_t>> data;
+                for (std::size_t i = 0; i < values.size(); ++i)
+                {
+                    auto* view = views.data() + i * 16;
+                    const auto length = static_cast<std::int32_t>(values[i].size());
+                    std::memcpy(view, &length, sizeof(length));
+                    if (!long_values)
+                    {
+                        std::memcpy(view + 4, values[i].data(), values[i].size());
+                        continue;
+                    }
+                    // One data buffer per value, at offset 0.
+                    const auto buffer_index = static_cast<std::int32_t>(i);
+                    std::memcpy(view + 4, values[i].data(), 4);
+                    std::memcpy(view + 8, &buffer_index, sizeof(buffer_index));
+                    u8_buffer<std::uint8_t> bytes(values[i].size());
+                    std::memcpy(bytes.data(), values[i].data(), values[i].size());
+                    data.push_back(std::move(bytes));
+                }
+                return array(
+                    string_view_array(values.size(), std::move(views), std::move(data), std::vector<std::size_t>{})
+                );
+            };
+            const auto value = [](const std::string& v)
+            {
+                return array::value_type(make_nullable(v));
+            };
+            const auto expect = [](const array& a, const std::vector<std::string>& expected)
+            {
+                CHECK_EQ(a, array(string_view_array(expected, true)));
+            };
+            const std::string longer = s[1] + " plus more";
+
+            array several = make(s, true);
+            several[1] = value(longer);
+            expect(several, {s[0], longer});
+
+            several = make(s, true);
+            several.push_back(value(s[0]));
+            expect(several, {s[0], s[1], s[0]});
+
+            several = make(s, true);
+            several.pop_back();
+            expect(several, {s[0]});
+
+            array none = make({"ab", "cd"}, false);
+            none.push_back(value("short"));
+            expect(none, {"ab", "cd", "short"});
+
+            none = make({"ab", "cd"}, false);
+            none[0] = value(s[0]);
+            expect(none, {s[0], "cd"});
+        }
+    }
+}
+
+namespace sparrow
+{
+    TEST_SUITE("view array data buffers")
+    {
+        namespace
+        {
+            // One data buffer per long value; short values are inline and have none.
+            string_view_array make_views(const std::vector<std::string>& values)
+            {
+                u8_buffer<std::uint8_t> views(values.size() * 16);
+                std::fill_n(views.data(), views.size(), std::uint8_t{0});
+                std::vector<u8_buffer<std::uint8_t>> data;
+                for (std::size_t i = 0; i < values.size(); ++i)
+                {
+                    auto* view = views.data() + i * 16;
+                    const auto length = static_cast<std::int32_t>(values[i].size());
+                    std::memcpy(view, &length, sizeof(length));
+                    if (values[i].size() <= 12)
+                    {
+                        std::memcpy(view + 4, values[i].data(), values[i].size());
+                        continue;
+                    }
+                    const auto buffer_index = static_cast<std::int32_t>(data.size());
+                    std::memcpy(view + 4, values[i].data(), 4);
+                    std::memcpy(view + 8, &buffer_index, sizeof(buffer_index));
+                    u8_buffer<std::uint8_t> bytes(values[i].size());
+                    std::memcpy(bytes.data(), values[i].data(), values[i].size());
+                    data.push_back(std::move(bytes));
+                }
+                return string_view_array(
+                    values.size(),
+                    std::move(views),
+                    std::move(data),
+                    std::vector<std::size_t>{}
+                );
+            }
+
+            struct raw_view
+            {
+                std::int32_t length;
+                std::int32_t buffer_index;
+                std::int32_t offset;
+            };
+
+            // Long views only, free to share bytes or to be invalid.
+            string_view_array make_raw_views(
+                const std::vector<raw_view>& raw_views,
+                const std::vector<std::string>& data,
+                std::vector<std::size_t> nulls = {}
+            )
+            {
+                u8_buffer<std::uint8_t> views(raw_views.size() * 16);
+                std::fill_n(views.data(), views.size(), std::uint8_t{0});
+                for (std::size_t i = 0; i < raw_views.size(); ++i)
+                {
+                    std::memcpy(views.data() + i * 16, &raw_views[i].length, 4);
+                    std::memcpy(views.data() + i * 16 + 8, &raw_views[i].buffer_index, 4);
+                    std::memcpy(views.data() + i * 16 + 12, &raw_views[i].offset, 4);
+                }
+                std::vector<u8_buffer<std::uint8_t>> buffers;
+                for (const auto& bytes : data)
+                {
+                    u8_buffer<std::uint8_t> copy(bytes.size());
+                    std::memcpy(copy.data(), bytes.data(), bytes.size());
+                    buffers.push_back(std::move(copy));
+                }
+                return string_view_array(raw_views.size(), std::move(views), std::move(buffers), std::move(nulls));
+            }
+
+            std::size_t data_size(const string_view_array& arr)
+            {
+                return detail::array_access::get_arrow_proxy(arr).buffers()[2].size();
+            }
+        }
+
+        TEST_CASE("views sharing bytes")
+        {
+            const std::string a = "first long string, buffer zero";
+            const std::string b = "second long string, buffer one";
+            const auto length = static_cast<std::int32_t>(a.size());
+
+            SUBCASE("erase from a single buffer")
+            {
+                // Unused bytes, then `a` twice, its tail, and `b`.
+                string_view_array arr = make_raw_views(
+                    {{length, 0, 2}, {length, 0, 2 + length}, {length, 0, 2}, {length - 6, 0, 8}, {length, 0, 2}},
+                    {"--" + a + b}
+                );
+                arr.erase(arr.cbegin());
+                CHECK_EQ(arr, string_view_array(std::vector<std::string>{b, a, a.substr(6), a}, true));
+                CHECK_EQ(data_size(arr), a.size() + b.size());
+                arr.erase(arr.cbegin());
+                CHECK_EQ(arr, string_view_array(std::vector<std::string>{a, a.substr(6), a}, true));
+                CHECK_EQ(data_size(arr), a.size());
+            }
+
+            SUBCASE("several buffers are joined without duplicating bytes")
+            {
+                string_view_array arr = make_raw_views({{length, 1, 0}, {length, 0, 0}, {length, 1, 0}}, {a, b});
+                arr.push_back(make_nullable(std::string("short")));
+                CHECK_EQ(arr, string_view_array(std::vector<std::string>{b, a, b, "short"}, true));
+                CHECK_EQ(data_size(arr), a.size() + b.size());
+            }
+        }
+
+        TEST_CASE("null slots with invalid views")
+        {
+            const std::string a = "first long string, buffer zero";
+            const std::string b = "second long string, buffer one";
+            const auto length = static_cast<std::int32_t>(a.size());
+            for (const raw_view invalid :
+                 {raw_view{-3, 0, 5}, {99, 0, 5}, {20, 7, 0}, {20, -1, 0}, {20, 0, -4}})
+            {
+                CAPTURE(invalid.length);
+                string_view_array joined = make_raw_views({{length, 0, 0}, invalid, {length, 1, 0}}, {a, b}, {1});
+                joined.push_back(make_nullable(a));
+                REQUIRE_EQ(joined.size(), 4);
+                CHECK_EQ(joined[0].get(), a);
+                CHECK_FALSE(joined[1].has_value());
+                CHECK_EQ(joined[2].get(), b);
+                CHECK_EQ(joined[3].get(), a);
+
+                string_view_array erased = make_raw_views(
+                    {{length, 0, 0}, invalid, {length, 0, length}},
+                    {a + b},
+                    {1}
+                );
+                erased.erase(erased.cbegin());
+                REQUIRE_EQ(erased.size(), 2);
+                CHECK_FALSE(erased[0].has_value());
+                CHECK_EQ(erased[1].get(), b);
+            }
+        }
+
+        TEST_CASE("several data buffers")
+        {
+            const std::string a = "first long string, buffer zero";
+            const std::string b = "second long string, buffer one";
+            string_view_array arr = make_views({a, b});
+            arr.push_back(make_nullable(a));
+            CHECK_EQ(arr, string_view_array(std::vector<std::string>{a, b, a}, true));
+            const std::string c = "third long string, the last one";
+            string_view_array erased = make_views({a, b, c});
+            erased.erase(erased.cbegin() + 1);
+            CHECK_EQ(erased, string_view_array(std::vector<std::string>{a, c}, true));
+        }
+
+        TEST_CASE("no data buffer")
+        {
+            string_view_array arr = make_views({"ab", "cd"});
+            arr.push_back(make_nullable(std::string("short")));
+            arr.push_back(make_nullable(std::string("long enough to need a data buffer")));
+            CHECK_EQ(
+                arr,
+                string_view_array(
+                    std::vector<std::string>{"ab", "cd", "short", "long enough to need a data buffer"},
+                    true
+                )
+            );
+        }
     }
 }

@@ -293,6 +293,7 @@ namespace sparrow
     {
         arrow_proxy& arrow_proxy = this->get_arrow_proxy();
         SPARROW_ASSERT_TRUE(arrow_proxy.bitmap().has_value());
+        arrow_proxy.materialize_bitmap();
         return *arrow_proxy.bitmap();
     }
 

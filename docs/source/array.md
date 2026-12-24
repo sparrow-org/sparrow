@@ -59,7 +59,7 @@ std::cout << a.empty() << std::endl; // Prints false
 
 ### Element access
 
-Accessing an element in an `array` yields a [std::variant](https://en.cppreference.com/w/cpp/utility/variant)
+Const element access in an `array` yields a [std::variant](https://en.cppreference.com/w/cpp/utility/variant)
 of \ref sparrow::nullable objects. The variant can hold any data type used by the [typed array classes](#layout_types).
 A method is provided so that the user can retrieve the dynamic data_type of the array.
 
@@ -67,7 +67,7 @@ A method is provided so that the user can retrieve the dynamic data_type of the 
 | ---------- | --------------------------------------------- |
 | data_type  | Returns the dynamic type of the data          |
 | at         | Access specified element with bounds checking |
-| operator[] | Access specified element                      |
+| operator[] | Access specified element; assign on mutable arrays |
 | front      | Access the first element                      |
 | back       | Access the last element                       |
 
@@ -75,15 +75,38 @@ Example:
 
 ```cpp
 #include "sparrow.hpp"
+#include <utility>
 namespace sp = sparrow;
 
 sp::primitive_array<int> pa = { 1, 2, 3, 4};
 sp::array ar(std::move(pa));
 std::visit([](const auto& arg) { std::cout << arg << '\n'; }, ar.front());
 std::visit([](const auto& arg) { std::cout << arg << '\n'; }, ar.back());
-std::visit([](const auto& arg) { std::cout << arg << '\n'; }, ar[i]);
+std::visit([](const auto& arg) { std::cout << arg << '\n'; }, std::as_const(ar)[i]);
 std:cout << sp::data_type_to_format(ar.data_type()) << std::endl;
 ```
+
+On a mutable array, `operator[]` returns an assignable position proxy:
+
+```cpp
+ar[0] = sp::make_nullable(42);
+ar[1] = sp::nullval;
+ar[2] = ar[0]; // Copies the current value; does not rebind the destination.
+```
+
+Assignments require mutable Arrow structures created with sparrow. They preserve the array's
+length and use the same numeric conversion rules as `push_back` and `resize`. Assignments may
+reallocate buffers, invalidating previously borrowed values and views. The array must outlive
+its position proxies, and their indices must remain in range.
+
+For `std::visit` and `std::get`, read through `std::as_const(ar)[i]`, or explicitly convert
+the proxy to `sp::array::const_reference` (a borrowed read) or `sp::array::value_type`
+(a value variant that materializes scalar, string, binary, and struct values; nested list/map
+values retain their view semantics). `at`, `front`, `back`, and iterators remain read-only.
+
+Like the [typed arrays](#common_apis), `array` also supports mutating operations:
+`insert`, `push_back`, `pop_back` and `resize` (growing fills with nulls or a given value,
+shrinking drops trailing elements).
 
 ### Visit
 
