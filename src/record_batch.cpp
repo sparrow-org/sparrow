@@ -124,12 +124,19 @@ namespace sparrow
         SPARROW_ASSERT_TRUE(owns_arrow_schema(arr));
 
         auto [struct_arr, struct_sch] = extract_arrow_structures(std::move(arr));
+        const auto offset = static_cast<std::size_t>(struct_arr.offset);
+        const auto length = static_cast<std::size_t>(struct_arr.length);
         auto n_children = static_cast<std::size_t>(struct_arr.n_children);
         m_name_list.reserve(n_children);
         m_array_list.reserve(n_children);
         for (std::size_t i = 0; i < n_children; ++i)
         {
             array arr(move_array(*(struct_arr.children[i])), move_schema(*(struct_sch.children[i])));
+            // The columns hold the rows of the struct array, which may be a slice of its children.
+            if (offset != 0 || arr.size() != length)
+            {
+                arr.slice_inplace(offset, offset + length);
+            }
             m_name_list.push_back(std::string(arr.name().value()));
             m_array_list.push_back(std::move(arr));
         }

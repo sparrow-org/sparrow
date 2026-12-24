@@ -23,6 +23,7 @@
 #include "sparrow/map_array.hpp"
 #include "sparrow/null_array.hpp"
 #include "sparrow/primitive_array.hpp"
+#include "sparrow/record_batch.hpp"
 #include "sparrow/struct_array.hpp"
 #include "sparrow/variable_size_binary_array.hpp"
 
@@ -1003,6 +1004,94 @@ namespace sparrow
             REQUIRE(appended.has_value());
             CHECK_NULLABLE_VARIANT_EQ(appended.value()[0], std::int32_t(2));
             CHECK_NULLABLE_VARIANT_EQ(appended.value()[1], std::uint8_t(2));
+        }
+    }
+
+    TEST_CASE("struct_array slicing")
+    {
+        // Rows: <0>, null, <2>, <3>, <4>
+        const auto make = []
+        {
+            std::vector<array> children;
+            children.push_back(array(primitive_array<std::int32_t>(std::vector<std::int32_t>{0, 1, 2, 3, 4})));
+            return struct_array(std::move(children), std::vector<bool>{true, false, true, true, true});
+        };
+        const array original(make());
+        const auto check_rows = [&original](const array& sliced, std::size_t start, std::size_t size)
+        {
+            REQUIRE_EQ(sliced.size(), size);
+            for (std::size_t i = 0; i < size; ++i)
+            {
+                CHECK(sliced[i] == original[start + i]);
+            }
+        };
+
+        SUBCASE("slice")
+        {
+            const array sliced = original.slice(1, 4);
+            check_rows(sliced, 1, 3);
+            CHECK_FALSE(sliced[0].has_value());
+            const auto row = std::get<nullable<struct_const_reference>>(sliced[1]);
+            CHECK_NULLABLE_VARIANT_EQ(row.value()[0], std::int32_t(2));
+        }
+
+        SUBCASE("slice_view")
+        {
+            check_rows(original.slice_view(2, 5), 2, 3);
+        }
+
+        SUBCASE("slice of a slice")
+        {
+            check_rows(original.slice(1, 5).slice(2, 4), 3, 2);
+        }
+
+        SUBCASE("slice_inplace")
+        {
+            array sliced = original;
+            sliced.slice_inplace(2, 4);
+            check_rows(sliced, 2, 2);
+        }
+
+        SUBCASE("mutable access")
+        {
+            struct_array source = make();
+            struct_array sliced(detail::array_access::get_arrow_proxy(source).slice(2, 5));
+            CHECK_NULLABLE_VARIANT_EQ(sliced[1].value()[0], std::int32_t(3));
+        }
+
+        SUBCASE("nested struct")
+        {
+            std::vector<array> children;
+            children.push_back(original);
+            const array nested(struct_array(std::move(children), true));
+            const array sliced = nested.slice(2, 4);
+            CHECK(sliced[0] == nested[2]);
+            CHECK(sliced[1] == nested[3]);
+            CHECK_FALSE(sliced[0] == nested[0]);
+        }
+
+        SUBCASE("conversion to a record batch")
+        {
+            std::vector<array> children;
+            children.push_back(array(primitive_array<std::int32_t>(std::vector<std::int32_t>{0, 1, 2}, false, "a")));
+            struct_array source(std::move(children), true);
+            struct_array sliced(detail::array_access::get_arrow_proxy(source).slice(1, 3));
+
+            const record_batch batch(std::move(sliced));
+
+            REQUIRE_EQ(batch.nb_rows(), 2);
+            CHECK_NULLABLE_VARIANT_EQ(batch.get_column(0)[0], std::int32_t(1));
+            CHECK_NULLABLE_VARIANT_EQ(batch.get_column(0)[1], std::int32_t(2));
+        }
+
+        SUBCASE("inserting from a slice")
+        {
+            array destination(make());
+            const array source = original.slice(3, 5);
+            destination.insert(destination.cend(), source.cbegin(), source.cend());
+            REQUIRE_EQ(destination.size(), 7);
+            CHECK(destination[5] == original[3]);
+            CHECK(destination[6] == original[4]);
         }
     }
 
