@@ -1,0 +1,77 @@
+name: CodSpeed
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # Lets CodSpeed trigger runs on past commits to build the performance history.
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash -e -l {0}
+permissions:
+  contents: read # required for actions/checkout
+  id-token: write # required for OIDC authentication with CodSpeed
+jobs:
+  benchmarks:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: simulation
+            runner: ubuntu-24.04
+          - mode: walltime
+            runner: codspeed-macro-x64-ryzen-9950x-ubuntu-24-04
+    runs-on: ${{ matrix.runner }}
+    name: CodSpeed / ${{ matrix.mode }}
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+
+    steps:
+    - name: Run sccache-cache
+      uses: mozilla-actions/sccache-action@v0.0.11
+
+    - name: Install GCC
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y g++-14
+
+    - name: Checkout code
+      uses: actions/checkout@v7
+
+    - name: Install CMake and Ninja
+      uses: mamba-org/setup-micromamba@v3
+      with:
+        environment-name: codspeed
+        create-args: cmake ninja
+        init-shell: bash
+        cache-downloads: true
+
+    - name: Configure using CMake
+      run: |
+        export CC=gcc-14
+        export CXX=g++-14
+        cmake -G Ninja \
+          -Bbuild \
+          -DCMAKE_BUILD_TYPE:STRING=RelWithDebInfo \
+          -DBUILD_TESTS=OFF \
+          -DBUILD_EXAMPLES=OFF \
+          -DBUILD_BENCHMARKS=ON \
+          -DCODSPEED_MODE=${{ matrix.mode }} \
+          -DFETCH_DEPENDENCIES_WITH_CMAKE=MISSING \
+          -DSPARROW_BUILD_SHARED=OFF \
+          -DCMAKE_C_COMPILER_LAUNCHER=sccache \
+          -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+
+    - name: Build the benchmarks
+      run: cmake --build build --target sparrow_benchmarks
+
+    # The dynamic_bitset push_back/insert/erase/resize benchmarks on 1M elements
+    # take several minutes each in CPU simulation, so they are skipped.
+    - name: Run the benchmarks
+      uses: CodSpeedHQ/action@v5
+      with:
+        mode: ${{ matrix.mode }}
+        run: ./build/benchmarks/sparrow_benchmarks --benchmark_filter='-DynamicBitset_(PushBack|Insert|Erase|Resize).*\[1000000'

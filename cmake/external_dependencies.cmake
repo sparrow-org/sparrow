@@ -126,7 +126,27 @@ if(CREATE_JSON_READER_TARGET)
     endif()
 endif()
 
-if(BUILD_BENCHMARKS)
+if(BUILD_BENCHMARKS AND DEFINED CODSPEED_MODE AND NOT CODSPEED_MODE STREQUAL "off")
+    # CodSpeed's drop-in fork of Google Benchmark, used to measure the benchmarks
+    # with CodSpeed. CODSPEED_MODE is one of: simulation, walltime, memory.
+    set(CODSPEED_CPP_VERSION "v3.0.1")
+    message(STATUS "📦 Fetching CodSpeed GoogleBenchmark ${CODSPEED_CPP_VERSION} (mode: ${CODSPEED_MODE})")
+    set(BENCHMARK_ENABLE_TESTING OFF)
+    set(BENCHMARK_ENABLE_INSTALL OFF)
+    set(BENCHMARK_ENABLE_GTEST_TESTS OFF)
+    set(BENCHMARK_DOWNLOAD_DEPENDENCIES ON)
+    FetchContent_Declare(
+        benchmark
+        GIT_SHALLOW TRUE
+        GIT_REPOSITORY https://github.com/CodSpeedHQ/codspeed-cpp.git
+        GIT_TAG ${CODSPEED_CPP_VERSION}
+        SOURCE_SUBDIR google_benchmark
+        GIT_PROGRESS TRUE
+        SYSTEM
+        EXCLUDE_FROM_ALL)
+    FetchContent_MakeAvailable(benchmark)
+    message(STATUS "\t✅ Fetched CodSpeed GoogleBenchmark ${CODSPEED_CPP_VERSION}")
+elseif(BUILD_BENCHMARKS)
     if(NOT FETCH_DEPENDENCIES_WITH_CMAKE STREQUAL "ON")
         find_package(benchmark ${FIND_PACKAGE_OPTIONS})
     endif()
