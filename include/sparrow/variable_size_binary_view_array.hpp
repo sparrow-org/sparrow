@@ -14,10 +14,13 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstring>
-#include <algorithm>
+#include <iterator>
+#include <limits>
 #include <ranges>
+#include <stdexcept>
 #include <unordered_map>
 
 #include "sparrow/arrow_interface/arrow_array.hpp"
@@ -485,6 +488,43 @@ namespace sparrow
         template <std::ranges::sized_range U>
             requires mpl::convertible_ranges<U, T>
         constexpr void assign(U&& rhs, size_type index);
+
+        /**
+         * Joins the variadic data buffers into a single one, the only layout the mutation methods
+         * handle. Bytes shared by several views stay shared. Views pointing outside their buffer,
+         * as null slots may, are cleared.
+         *
+         * @return The replaced buffers, to be kept alive while the values to write are still read.
+         */
+        [[nodiscard]] std::vector<buffer<std::uint8_t>> consolidate_data_buffers();
+
+        /// Whether a value lies inside a data buffer. Negative view fields wrap to huge values.
+        [[nodiscard]] static constexpr bool
+        is_in_buffer(std::size_t offset, std::size_t length, std::size_t buffer_size)
+        {
+            return length <= buffer_size && offset <= buffer_size - length;
+        }
+
+        /// Data offset of a long value and the view holding it.
+        using long_view = std::pair<std::size_t, std::uint8_t*>;
+
+        /**
+         * Lists the long views outside [skip_first, skip_last) by increasing data offset.
+         * Views pointing outside the data buffer, as null slots may, are cleared.
+         *
+         * @pre There is a single variadic data buffer.
+         */
+        [[nodiscard]] static std::vector<long_view>
+        sorted_long_views(std::vector<buffer<std::uint8_t>>& buffers, size_type skip_first, size_type skip_last);
+
+        /**
+         * Packs the bytes of \p views at \p destination, once per byte even when views share them,
+         * and updates the view offsets. \p destination may be \p source.
+         *
+         * @return The number of bytes written.
+         */
+        static std::size_t
+        pack_long_values(const std::vector<long_view>& views, const std::uint8_t* source, std::uint8_t* destination);
 
         // Modifiers
 
@@ -1061,6 +1101,146 @@ namespace sparrow
     }
 
     template <std::ranges::sized_range T, class CR, typename Ext>
+    std::vector<buffer<std::uint8_t>>
+    variable_size_binary_view_array_impl<T, CR, Ext>::consolidate_data_buffers()
+    {
+        auto& proxy = this->get_arrow_proxy();
+        // Validity, views, one data buffer and the data buffer sizes.
+        static constexpr std::size_t buffer_count = 4;
+        if (proxy.n_buffers() == buffer_count)
+        {
+            return {};
+        }
+
+        auto& buffers = proxy.get_array_private_data()->buffers();
+        const std::size_t data_count = buffers.size() - (buffer_count - 1);
+        const std::size_t view_count = buffers[LENGTH_BUFFER_INDEX].size() / DATA_BUFFER_SIZE;
+
+        // Where each data buffer starts in the joined one.
+        std::vector<std::size_t> starts(data_count);
+        std::size_t total = 0;
+        for (std::size_t i = 0; i < data_count; ++i)
+        {
+            starts[i] = total;
+            total += buffers[FIRST_VAR_DATA_BUFFER_INDEX + i].size();
+        }
+        if (total > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()))
+        {
+            throw std::length_error("view array: the values do not fit in a single data buffer");
+        }
+
+        // Everything that may throw comes before the views are rewritten.
+        u8_buffer<std::uint8_t> merged(total);
+        u8_buffer<std::int64_t> sizes(1);
+        sizes[0] = static_cast<std::int64_t>(total);
+        std::vector<buffer<std::uint8_t>> retired;
+        retired.reserve(data_count + 1);
+        buffers.reserve(buffer_count);
+
+        for (std::size_t i = 0; i < data_count; ++i)
+        {
+            std::ranges::copy(buffers[FIRST_VAR_DATA_BUFFER_INDEX + i], merged.data() + starts[i]);
+        }
+
+        for (std::size_t i = 0; i < view_count; ++i)
+        {
+            auto* view_ptr = buffers[LENGTH_BUFFER_INDEX].data() + i * DATA_BUFFER_SIZE;
+            const auto length = static_cast<std::size_t>(read_int32_unaligned(view_ptr));
+            if (length <= SHORT_STRING_SIZE)
+            {
+                continue;
+            }
+            const auto buffer_index = static_cast<std::size_t>(
+                read_int32_unaligned(view_ptr + BUFFER_INDEX_OFFSET)
+            );
+            const auto offset = static_cast<std::size_t>(read_int32_unaligned(view_ptr + BUFFER_OFFSET_OFFSET));
+            if (buffer_index >= data_count
+                || !is_in_buffer(offset, length, buffers[FIRST_VAR_DATA_BUFFER_INDEX + buffer_index].size()))
+            {
+                std::fill_n(view_ptr, DATA_BUFFER_SIZE, std::uint8_t{0});
+                continue;
+            }
+            write_int32_unaligned(view_ptr + BUFFER_INDEX_OFFSET, std::int32_t{0});
+            write_int32_unaligned(
+                view_ptr + BUFFER_OFFSET_OFFSET,
+                static_cast<std::int32_t>(starts[buffer_index] + offset)
+            );
+        }
+
+        std::ranges::move(buffers | std::views::drop(FIRST_VAR_DATA_BUFFER_INDEX), std::back_inserter(retired));
+        buffers.resize(FIRST_VAR_DATA_BUFFER_INDEX);
+        buffers.push_back(std::move(merged).extract_storage());
+        buffers.push_back(std::move(sizes).extract_storage());
+        proxy.set_n_buffers(buffer_count);
+        return retired;
+    }
+
+    template <std::ranges::sized_range T, class CR, typename Ext>
+    auto variable_size_binary_view_array_impl<T, CR, Ext>::sorted_long_views(
+        std::vector<buffer<std::uint8_t>>& buffers,
+        size_type skip_first,
+        size_type skip_last
+    ) -> std::vector<long_view>
+    {
+        auto& view_buffer = buffers[LENGTH_BUFFER_INDEX];
+        const std::size_t data_size = buffers[FIRST_VAR_DATA_BUFFER_INDEX].size();
+        const size_type view_count = view_buffer.size() / DATA_BUFFER_SIZE;
+        std::vector<long_view> views;
+        views.reserve(view_count - (skip_last - skip_first));
+        for (size_type i = 0; i < view_count; ++i)
+        {
+            if (i >= skip_first && i < skip_last)
+            {
+                continue;
+            }
+            auto* view_ptr = view_buffer.data() + i * DATA_BUFFER_SIZE;
+            const auto length = static_cast<std::size_t>(read_int32_unaligned(view_ptr));
+            if (length <= SHORT_STRING_SIZE)
+            {
+                continue;
+            }
+            const auto offset = static_cast<std::size_t>(read_int32_unaligned(view_ptr + BUFFER_OFFSET_OFFSET));
+            if (read_int32_unaligned(view_ptr + BUFFER_INDEX_OFFSET) == 0
+                && is_in_buffer(offset, length, data_size))
+            {
+                views.emplace_back(offset, view_ptr);
+            }
+            else
+            {
+                std::fill_n(view_ptr, DATA_BUFFER_SIZE, std::uint8_t{0});
+            }
+        }
+        std::ranges::sort(views, {}, &long_view::first);
+        return views;
+    }
+
+    template <std::ranges::sized_range T, class CR, typename Ext>
+    std::size_t variable_size_binary_view_array_impl<T, CR, Ext>::pack_long_values(
+        const std::vector<long_view>& views,
+        const std::uint8_t* source,
+        std::uint8_t* destination
+    )
+    {
+        std::size_t read_end = 0;  // Source bytes before this one are packed or unused.
+        std::size_t write_offset = 0;
+        for (const auto& [offset, view_ptr] : views)
+        {
+            const std::size_t end = offset + static_cast<std::size_t>(read_int32_unaligned(view_ptr));
+            const std::size_t start = std::max(offset, read_end);
+            // Bytes shared with the previous views are the last ones written.
+            const std::size_t new_offset = write_offset - (start - offset);
+            if (end > start)
+            {
+                std::memmove(destination + write_offset, source + start, end - start);
+                write_offset += end - start;
+                read_end = end;
+            }
+            write_int32_unaligned(view_ptr + BUFFER_OFFSET_OFFSET, static_cast<std::int32_t>(new_offset));
+        }
+        return write_offset;
+    }
+
+    template <std::ranges::sized_range T, class CR, typename Ext>
     template <std::ranges::sized_range U>
         requires mpl::convertible_ranges<U, T>
     constexpr void variable_size_binary_view_array_impl<T, CR, Ext>::assign(U&& rhs, size_type index)
@@ -1312,6 +1492,7 @@ namespace sparrow
 
         const auto logical_index = static_cast<size_t>(std::distance(value_cbegin(), pos));
         auto& proxy = this->get_arrow_proxy();
+        [[maybe_unused]] const auto retired_buffers = consolidate_data_buffers();
         auto& buffers = proxy.get_array_private_data()->buffers();
         const auto insert_index = proxy.offset() + logical_index;
         const size_type current_size = buffers[LENGTH_BUFFER_INDEX].size() / DATA_BUFFER_SIZE;
@@ -1442,6 +1623,7 @@ namespace sparrow
         }
 
         auto& proxy = this->get_arrow_proxy();
+        [[maybe_unused]] const auto retired_buffers = consolidate_data_buffers();
         auto& buffers = proxy.get_array_private_data()->buffers();
         auto* view_data = buffers[LENGTH_BUFFER_INDEX].data();
         const size_t erase_index = proxy.offset() + logical_index;
@@ -1485,36 +1667,8 @@ namespace sparrow
         if (freed_var_storage > 0)
         {
             auto& var_buffer = buffers[FIRST_VAR_DATA_BUFFER_INDEX];
-            // assign() appends new long values at the end, so offsets are not ordered by element:
-            // move the surviving values in offset order to never overwrite one not yet moved.
-            std::vector<std::pair<std::int32_t, std::uint8_t*>> live;
-            live.reserve(new_size);
-            for (size_type i = 0; i < current_size; ++i)
-            {
-                if (i >= erase_index && i < erase_index + count)
-                {
-                    continue;  // Skip erased elements
-                }
-
-                auto* view_ptr = view_data + (i * DATA_BUFFER_SIZE);
-                if (static_cast<std::size_t>(read_int32_unaligned(view_ptr)) > SHORT_STRING_SIZE)
-                {
-                    live.emplace_back(read_int32_unaligned(view_ptr + BUFFER_OFFSET_OFFSET), view_ptr);
-                }
-            }
-            std::ranges::sort(live, {}, &std::pair<std::int32_t, std::uint8_t*>::first);
-
-            std::size_t write_offset = 0;
-            for (const auto& [old_offset, view_ptr] : live)
-            {
-                const auto length = static_cast<std::size_t>(read_int32_unaligned(view_ptr));
-                std::memmove(var_buffer.data() + write_offset, var_buffer.data() + old_offset, length);
-                write_int32_unaligned(view_ptr + BUFFER_OFFSET_OFFSET, static_cast<std::int32_t>(write_offset));
-                write_offset += length;
-            }
-
-            // Resize variadic buffer
-            var_buffer.resize(write_offset);
+            const auto live = sorted_long_views(buffers, erase_index, erase_index + count);
+            var_buffer.resize(pack_long_values(live, var_buffer.data(), var_buffer.data()));
 
             // Update buffer sizes metadata
             auto& buffer_sizes = buffers[buffers.size() - 1];
