@@ -1080,19 +1080,18 @@ namespace sparrow
     {
         const auto index = static_cast<size_type>(std::distance(cbegin(), pos));
         const auto count = static_cast<size_type>(std::distance(first, last));
-        if (data() == nullptr)
+        // Without a buffer every bit is set: it is only allocated, by resize below, to hold a false bit.
+        if (data() == nullptr
+            && std::all_of(
+                first,
+                last,
+                [](auto v)
+                {
+                    return bool(v);
+                }
+            ))
         {
-            if (std::all_of(
-                    first,
-                    last,
-                    [](auto v)
-                    {
-                        return bool(v);
-                    }
-                ))
-            {
-                m_size += count;
-            }
+            m_size += count;
             return iterator(this, index);
         }
         SPARROW_ASSERT_TRUE(cbegin() <= pos);

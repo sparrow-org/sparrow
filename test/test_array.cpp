@@ -689,6 +689,26 @@ namespace sparrow
                 CHECK_EQ(typed_array, test::make_int_array({1, 1, 2, 1, 2, 2, 3}));
             }
 
+            SUBCASE("nulls inserted into an array without null")
+            {
+                // Ten elements, so that the validity bits span two bytes.
+                primitive_array<std::int32_t> destination(std::vector<std::int32_t>{0, 1, 2, 3, 4, 5, 6, 7, 8, 9});
+                const std::vector<nullable<std::int32_t>> values{nullval, nullable<std::int32_t>(42), nullval};
+
+                destination.insert(std::next(destination.cbegin(), 7), values.begin(), values.end());
+
+                REQUIRE_EQ(destination.size(), 13);
+                CHECK_EQ(destination.null_count(), 2);
+                for (std::size_t i = 0; i < destination.size(); ++i)
+                {
+                    CHECK_EQ(destination[i].has_value(), i != 7 && i != 9);
+                }
+                CHECK_EQ(destination[6].value(), 6);
+                CHECK_EQ(destination[8].value(), 42);
+                CHECK_EQ(destination[10].value(), 7);
+                CHECK_EQ(destination[12].value(), 9);
+            }
+
             SUBCASE("a view of the destination copies the source slice first")
             {
                 array destination(test::make_int_array({1, 2, 3}));

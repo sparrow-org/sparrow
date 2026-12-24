@@ -700,6 +700,22 @@ namespace sparrow
             CHECK(arr[3] == other[1]);
         }
 
+        TEST_CASE("inserting map rows with a null into a map without null")
+        {
+            map_array arr = make_int_map();
+            const map_array other = make_int_map();
+            std::vector<map_array::value_type> rows;
+            rows.push_back(make_nullable(map_value(other[0].value())));
+            rows.push_back(make_nullable(map_value(other[1].value()), false));
+            arr.insert(std::next(arr.cbegin()), rows.begin(), rows.end());
+            REQUIRE_EQ(arr.size(), 4);
+            CHECK_EQ(arr.null_count(), 1);
+            CHECK(arr[0] == other[0]);
+            CHECK(arr[1] == other[0]);
+            CHECK_FALSE(arr[2].has_value());
+            CHECK(arr[3] == other[1]);
+        }
+
         TEST_CASE("inserting several map rows with a null in the middle")
         {
             // Rows: valid, null.
