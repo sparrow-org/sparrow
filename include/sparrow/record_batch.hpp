@@ -237,7 +237,8 @@ namespace sparrow
          * @brief Constructs a record_batch from a struct_array.
          *
          * The struct array's fields become the columns of the record batch,
-         * with field names becoming column names.
+         * with field names becoming column names. The record batch takes the name
+         * and metadata of the struct array.
          *
          * @param ar Struct array to convert (must own its internal Arrow structures)
          *

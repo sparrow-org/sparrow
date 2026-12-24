@@ -172,6 +172,7 @@ namespace sparrow
         SPARROW_ASSERT_TRUE(owns_arrow_schema(arr));
 
         auto [struct_arr, struct_sch] = extract_arrow_structures(std::move(arr));
+        partial_init_from_schema(struct_sch);
         import_columns(
             struct_arr,
             struct_sch,

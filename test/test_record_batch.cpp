@@ -450,6 +450,13 @@ namespace sparrow
                 check_name_and_metadata(copy);
             }
 
+            SUBCASE("round trip through a struct array")
+            {
+                record_batch copy(source);
+                record_batch round_trip(copy.extract_struct_array());
+                check_name_and_metadata(round_trip);
+            }
+
             SUBCASE("copy assignment replaces the name and metadata")
             {
                 record_batch copy(make_name_list(), make_array_list(col_size), "other");
