@@ -1296,6 +1296,102 @@ namespace sparrow
                     std::vector<std::size_t>{}
                 );
             }
+
+            struct raw_view
+            {
+                std::int32_t length;
+                std::int32_t buffer_index;
+                std::int32_t offset;
+            };
+
+            // Long views only, free to share bytes or to be invalid.
+            string_view_array make_raw_views(
+                const std::vector<raw_view>& raw_views,
+                const std::vector<std::string>& data,
+                std::vector<std::size_t> nulls = {}
+            )
+            {
+                u8_buffer<std::uint8_t> views(raw_views.size() * 16);
+                std::fill_n(views.data(), views.size(), std::uint8_t{0});
+                for (std::size_t i = 0; i < raw_views.size(); ++i)
+                {
+                    std::memcpy(views.data() + i * 16, &raw_views[i].length, 4);
+                    std::memcpy(views.data() + i * 16 + 8, &raw_views[i].buffer_index, 4);
+                    std::memcpy(views.data() + i * 16 + 12, &raw_views[i].offset, 4);
+                }
+                std::vector<u8_buffer<std::uint8_t>> buffers;
+                for (const auto& bytes : data)
+                {
+                    u8_buffer<std::uint8_t> copy(bytes.size());
+                    std::memcpy(copy.data(), bytes.data(), bytes.size());
+                    buffers.push_back(std::move(copy));
+                }
+                return string_view_array(raw_views.size(), std::move(views), std::move(buffers), std::move(nulls));
+            }
+
+            std::size_t data_size(const string_view_array& arr)
+            {
+                return detail::array_access::get_arrow_proxy(arr).buffers()[2].size();
+            }
+        }
+
+        TEST_CASE("views sharing bytes")
+        {
+            const std::string a = "first long string, buffer zero";
+            const std::string b = "second long string, buffer one";
+            const auto length = static_cast<std::int32_t>(a.size());
+
+            SUBCASE("erase from a single buffer")
+            {
+                // Unused bytes, then `a` twice, its tail, and `b`.
+                string_view_array arr = make_raw_views(
+                    {{length, 0, 2}, {length, 0, 2 + length}, {length, 0, 2}, {length - 6, 0, 8}, {length, 0, 2}},
+                    {"--" + a + b}
+                );
+                arr.erase(arr.cbegin());
+                CHECK_EQ(arr, string_view_array(std::vector<std::string>{b, a, a.substr(6), a}, true));
+                CHECK_EQ(data_size(arr), a.size() + b.size());
+                arr.erase(arr.cbegin());
+                CHECK_EQ(arr, string_view_array(std::vector<std::string>{a, a.substr(6), a}, true));
+                CHECK_EQ(data_size(arr), a.size());
+            }
+
+            SUBCASE("several buffers are joined without duplicating bytes")
+            {
+                string_view_array arr = make_raw_views({{length, 1, 0}, {length, 0, 0}, {length, 1, 0}}, {a, b});
+                arr.push_back(make_nullable(std::string("short")));
+                CHECK_EQ(arr, string_view_array(std::vector<std::string>{b, a, b, "short"}, true));
+                CHECK_EQ(data_size(arr), a.size() + b.size());
+            }
+        }
+
+        TEST_CASE("null slots with invalid views")
+        {
+            const std::string a = "first long string, buffer zero";
+            const std::string b = "second long string, buffer one";
+            const auto length = static_cast<std::int32_t>(a.size());
+            for (const raw_view invalid :
+                 {raw_view{-3, 0, 5}, {99, 0, 5}, {20, 7, 0}, {20, -1, 0}, {20, 0, -4}})
+            {
+                CAPTURE(invalid.length);
+                string_view_array joined = make_raw_views({{length, 0, 0}, invalid, {length, 1, 0}}, {a, b}, {1});
+                joined.push_back(make_nullable(a));
+                REQUIRE_EQ(joined.size(), 4);
+                CHECK_EQ(joined[0].get(), a);
+                CHECK_FALSE(joined[1].has_value());
+                CHECK_EQ(joined[2].get(), b);
+                CHECK_EQ(joined[3].get(), a);
+
+                string_view_array erased = make_raw_views(
+                    {{length, 0, 0}, invalid, {length, 0, length}},
+                    {a + b},
+                    {1}
+                );
+                erased.erase(erased.cbegin());
+                REQUIRE_EQ(erased.size(), 2);
+                CHECK_FALSE(erased[0].has_value());
+                CHECK_EQ(erased[1].get(), b);
+            }
         }
 
         TEST_CASE("several data buffers")
