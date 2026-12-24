@@ -204,21 +204,52 @@ namespace sparrow
         return result;
     }
 
+    std::vector<array_traits::value_type> snapshot_array(const array_wrapper& source)
+    {
+        const std::size_t size = array_size(source);
+        std::vector<array_traits::value_type> result;
+        result.reserve(size);
+        for (std::size_t i = 0; i < size; ++i)
+        {
+            result.push_back(array_element(source, i));
+        }
+        return result;
+    }
+
+    namespace
+    {
+        bool is_empty_nested_value(const array_traits::value_type& value)
+        {
+            const auto& variant = static_cast<const array_traits::value_type::base_type&>(value);
+            const auto* list = std::get_if<nullable<list_value>>(&variant);
+            const auto* map = std::get_if<nullable<map_value>>(&variant);
+            const auto* record = std::get_if<nullable<struct_value>>(&variant);
+            return (list != nullptr && list->has_value() && list->get().size() == 0)
+                   || (map != nullptr && map->has_value() && map->get().size() == 0)
+                   || (record != nullptr && record->has_value() && record->get().size() == 0);
+        }
+    }
+
     void append_values(array& destination, const std::vector<array_traits::value_type>& values)
     {
         for (const auto& value : values)
         {
+            // An empty nested value may refer to no data, e.g. the default fields of a null struct.
+            if (is_empty_nested_value(value))
+            {
+                insert_element(destination, destination.size(), value);
+                continue;
+            }
             array source = array_make_from_element(value);
-            destination.insert(destination.cend(), source.cbegin(), source.cend());
-        }
-    }
-
-    void append_values(array& destination, std::vector<array_traits::value_type>&& values)
-    {
-        for (auto& value : values)
-        {
-            array source = array_make_from_element(std::move(value));
-            destination.insert(destination.cend(), source.cbegin(), source.cend());
+            if (source.data_type() == destination.data_type())
+            {
+                destination.insert(destination.cend(), source.cbegin(), source.cend());
+            }
+            else
+            {
+                // Untyped nulls and other layouts of the same value type; throws for the rest.
+                insert_element(destination, destination.size(), value);
+            }
         }
     }
 
@@ -228,9 +259,8 @@ namespace sparrow
             [&](const auto& destination_impl)
             {
                 using destination_array_type = std::decay_t<decltype(destination_impl)>;
-                const std::string destination_format{
-                    data_type_to_format(detail::get_data_type_from_array<destination_array_type>::get())
-                };
+                // From the schema: parameterized types have no format derivable from their data type.
+                const std::string destination_format{detail::array_access::get_arrow_proxy(destination).format()};
                 if constexpr (supports_element_insert_v<destination_array_type>)
                 {
                     const auto* typed_value = get_alternative<typename destination_array_type::value_type>(value);
