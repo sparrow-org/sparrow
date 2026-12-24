@@ -2467,10 +2467,10 @@ namespace sparrow
             CHECK(fixed_lists == make_lists(true));
 
             array ints(test::make_int_array({1, 2, 3}));
-            CHECK_THROWS_AS(ints[0] = array::value_type(make_nullable(1e20)), std::invalid_argument);
-            CHECK_THROWS_AS(ints.push_back(array::value_type(make_nullable(-1e20))), std::invalid_argument);
+            CHECK_THROWS_AS(ints[0] = array::value_type(make_nullable(float64_t(1e20))), std::invalid_argument);
+            CHECK_THROWS_AS(ints.push_back(array::value_type(make_nullable(float64_t(-1e20)))), std::invalid_argument);
             CHECK(ints == array(test::make_int_array({1, 2, 3})));
-            ints[0] = array::value_type(make_nullable(7.9));
+            ints[0] = array::value_type(make_nullable(float64_t(7.9)));
             // The fill value is irrelevant unless the array grows.
             ints.resize(3, array::value_type(make_nullable(std::string("x"))));
             ints.resize(1, array::value_type(make_nullable(std::string("x"))));
