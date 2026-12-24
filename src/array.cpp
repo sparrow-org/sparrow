@@ -14,6 +14,7 @@
 
 #include "sparrow/array.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -43,6 +44,30 @@ namespace sparrow
         bool same_dynamic_type(const array_wrapper& lhs, const array_wrapper& rhs)
         {
             return std::strcmp(typeid(lhs).name(), typeid(rhs).name()) == 0;
+        }
+
+        // Whether one array is a view (or a slice view) of the other. Views share the children table
+        // and the buffer addresses of the array they were made from, whoever owns the C structures.
+        bool shares_memory(const arrow_proxy& lhs, const arrow_proxy& rhs)
+        {
+            if (lhs.array().children != nullptr && lhs.array().children == rhs.array().children)
+            {
+                return true;
+            }
+            return std::ranges::any_of(
+                lhs.buffers(),
+                [&rhs](const auto& lhs_buffer)
+                {
+                    return lhs_buffer.data() != nullptr
+                           && std::ranges::any_of(
+                               rhs.buffers(),
+                               [&lhs_buffer](const auto& rhs_buffer)
+                               {
+                                   return lhs_buffer.data() == rhs_buffer.data();
+                               }
+                           );
+                }
+            );
         }
 
         template <class Array, class Iterator>
@@ -269,12 +294,16 @@ namespace sparrow
             return cbegin() + static_cast<iterator::difference_type>(pos_index);
         }
 
-        // Nested elements are views into their array, so a snapshot of the values is not enough when
-        // inserting from itself: read from a copy of the whole array.
+        // The insertion may free the memory the source refers to: read from a copy of the source when
+        // it is a view of this array. When it is this very array, flat values are snapshotted below,
+        // but nested elements are views into their array and need the copy too.
         const arrow_proxy& source_proxy = source.get_arrow_proxy();
-        if (&source_proxy == &get_arrow_proxy()
-            && (!source_proxy.children().empty()
-                || (source_proxy.dictionary() && !source_proxy.dictionary()->children().empty())))
+        const bool needs_copy = &source_proxy == &get_arrow_proxy()
+                                    ? !source_proxy.children().empty()
+                                          || (source_proxy.dictionary()
+                                              && !source_proxy.dictionary()->children().empty())
+                                    : shares_memory(source_proxy, get_arrow_proxy());
+        if (needs_copy)
         {
             const array copy(source);
             const auto begin = copy.cbegin();

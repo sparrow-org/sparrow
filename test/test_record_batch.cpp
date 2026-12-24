@@ -18,6 +18,7 @@
 #include "sparrow/fixed_width_binary_array.hpp"
 #include "sparrow/primitive_array.hpp"
 #include "sparrow/record_batch.hpp"
+#include "sparrow/utils/contracts.hpp"
 #include "sparrow/variable_size_binary_array.hpp"
 
 #include "doctest/doctest.h"
@@ -304,6 +305,121 @@ namespace sparrow
             CHECK(res);
         }
 
+        TEST_CASE("construct from a sliced struct")
+        {
+            // A struct whose rows are [1, 3) of its four-row children.
+            const auto make_c_structures = []
+            {
+                std::vector<array> children;
+                children.emplace_back(primitive_array<std::int32_t>(
+                    std::vector<nullable<std::int32_t>>{0, 1, nullval, 3},
+                    "ints"
+                ));
+                children.emplace_back(string_array(std::vector<std::string>{"a", "b", "c", "d"}, false, "strings"));
+                struct_array source(std::move(children), false);
+                struct_array sliced(detail::array_access::get_arrow_proxy(source).slice(1, 3));
+                return extract_arrow_structures(std::move(sliced));
+            };
+            const array ints(primitive_array<std::int32_t>(std::vector<nullable<std::int32_t>>{1, nullval}));
+            const array strings(string_array(std::vector<std::string>{"b", "c"}));
+            const auto check = [&](const record_batch& batch)
+            {
+                REQUIRE_EQ(batch.nb_rows(), 2);
+                CHECK(batch.get_column("ints") == ints);
+                CHECK(batch.get_column("strings") == strings);
+            };
+
+            auto [arr, sch] = make_c_structures();
+            REQUIRE_EQ(arr.offset, 1);
+            REQUIRE_EQ(arr.length, 2);
+
+            SUBCASE("owning the array and the schema")
+            {
+                const record_batch batch(std::move(arr), std::move(sch));
+                check(batch);
+            }
+
+            SUBCASE("owning the array")
+            {
+                {
+                    const record_batch batch(std::move(arr), &sch);
+                    check(batch);
+                }
+                sch.release(&sch);
+            }
+
+            SUBCASE("owning the array, with a const schema")
+            {
+                {
+                    const record_batch batch(std::move(arr), static_cast<const ArrowSchema*>(&sch));
+                    check(batch);
+                }
+                sch.release(&sch);
+            }
+
+            const auto check_untouched = [&arr]
+            {
+                for (std::int64_t i = 0; i < arr.n_children; ++i)
+                {
+                    CHECK_EQ(arr.children[i]->offset, 0);
+                    CHECK_EQ(arr.children[i]->length, 4);
+                }
+            };
+
+            SUBCASE("borrowing")
+            {
+                {
+                    const record_batch batch(&arr, &sch);
+                    check(batch);
+                    const record_batch copy(batch);
+                    check(copy);
+                }
+                check_untouched();
+                arr.release(&arr);
+                sch.release(&sch);
+            }
+
+            SUBCASE("borrowing const structures")
+            {
+                {
+                    const record_batch batch(
+                        static_cast<const ArrowArray*>(&arr),
+                        static_cast<const ArrowSchema*>(&sch)
+                    );
+                    check(batch);
+                }
+                check_untouched();
+                arr.release(&arr);
+                sch.release(&sch);
+            }
+        }
+
+        TEST_CASE("construct from malformed C structures")
+        {
+            std::vector<array> children;
+            children.emplace_back(primitive_array<std::int32_t>(std::vector<std::int32_t>{0, 1}, false, "ints"));
+            struct_array source(std::move(children), false);
+            auto [arr, sch] = extract_arrow_structures(std::move(source));
+
+            SUBCASE("unnamed column")
+            {
+                const char* const name = sch.children[0]->name;
+                sch.children[0]->name = nullptr;
+                CHECK_THROWS_AS(record_batch(&arr, &sch), sparrow::contract_assertion_error);
+                sch.children[0]->name = name;
+            }
+
+            SUBCASE("array and schema with different numbers of children")
+            {
+                arr.n_children = 0;
+                CHECK_THROWS_AS(record_batch(&arr, &sch), sparrow::contract_assertion_error);
+                arr.n_children = 1;
+            }
+
+            arr.release(&arr);
+            sch.release(&sch);
+        }
+
         TEST_CASE("extract_struct_array")
         {
             struct_array arr(make_array_list(col_size));
@@ -332,6 +448,13 @@ namespace sparrow
             {
                 record_batch copy(source);
                 check_name_and_metadata(copy);
+            }
+
+            SUBCASE("round trip through a struct array")
+            {
+                record_batch copy(source);
+                record_batch round_trip(copy.extract_struct_array());
+                check_name_and_metadata(round_trip);
             }
 
             SUBCASE("copy assignment replaces the name and metadata")

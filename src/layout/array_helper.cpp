@@ -246,8 +246,10 @@ namespace sparrow
             const auto& variant = static_cast<const array_traits::value_type::base_type&>(value);
             const auto* list = std::get_if<nullable<list_value>>(&variant);
             const auto* map = std::get_if<nullable<map_value>>(&variant);
+            const auto* record = std::get_if<nullable<struct_value>>(&variant);
             return (list != nullptr && list->has_value() && list->get().size() == 0)
-                   || (map != nullptr && map->has_value() && map->get().size() == 0);
+                   || (map != nullptr && map->has_value() && map->get().size() == 0)
+                   || (record != nullptr && record->has_value() && record->get().size() == 0);
         }
     }
 
@@ -255,7 +257,7 @@ namespace sparrow
     {
         for (const auto& value : values)
         {
-            // An empty list or map value may refer to no data, e.g. the default fields of a null struct.
+            // An empty nested value may refer to no data, e.g. the default fields of a null struct.
             if (is_empty_nested_value(value))
             {
                 insert_element(destination, destination.size(), value);
@@ -271,20 +273,6 @@ namespace sparrow
                 // Untyped nulls and other layouts of the same value type; throws for the rest.
                 insert_element(destination, destination.size(), value);
             }
-        }
-    }
-
-    void append_values(array& destination, std::vector<array_traits::value_type>&& values)
-    {
-        for (auto& value : values)
-        {
-            if (is_empty_nested_value(value))
-            {
-                insert_element(destination, destination.size(), value);
-                continue;
-            }
-            array source = array_make_from_element(std::move(value));
-            destination.insert(destination.cend(), source.cbegin(), source.cend());
         }
     }
 

@@ -53,6 +53,7 @@
 #include "sparrow/utils/contracts.hpp"
 #include "sparrow/utils/nullable.hpp"
 #include "sparrow/utils/sparrow_exception.hpp"
+#include "sparrow/variable_size_binary_array.hpp"
 
 #include "../test/external_array_data_creation.hpp"
 #include "doctest/doctest.h"
@@ -166,6 +167,17 @@ namespace sparrow
                 {
                     CHECK_NULLABLE_VARIANT_EQ(destination[static_cast<std::size_t>(i)], i);
                 }
+            }
+
+            SUBCASE("append_values accepts another layout of the same value type")
+            {
+                array destination(big_string_array(std::vector<std::string>{"a"}));
+                const std::vector<value_type> values{value_type{nullable<std::string>("b")}};
+
+                append_values(destination, values);
+                append_values(destination, std::vector<value_type>{value_type{nullable<std::string>("c")}});
+
+                CHECK(destination == array(big_string_array(std::vector<std::string>{"a", "b", "c"})));
             }
         }
 
@@ -705,6 +717,46 @@ namespace sparrow
                 destination.insert(destination.cbegin() + 1, source.cbegin(), source.cbegin() + 2, 2);
 
                 CHECK_EQ(typed_array, test::make_int_array({1, 1, 2, 1, 2, 2, 3}));
+            }
+
+            SUBCASE("nulls inserted into an array without null")
+            {
+                // Ten elements, so that the validity bits span two bytes.
+                primitive_array<std::int32_t> destination(std::vector<std::int32_t>{0, 1, 2, 3, 4, 5, 6, 7, 8, 9});
+                const std::vector<nullable<std::int32_t>> values{nullval, nullable<std::int32_t>(42), nullval};
+
+                destination.insert(std::next(destination.cbegin(), 7), values.begin(), values.end());
+
+                REQUIRE_EQ(destination.size(), 13);
+                CHECK_EQ(destination.null_count(), 2);
+                for (std::size_t i = 0; i < destination.size(); ++i)
+                {
+                    CHECK_EQ(destination[i].has_value(), i != 7 && i != 9);
+                }
+                CHECK_EQ(destination[6].value(), 6);
+                CHECK_EQ(destination[8].value(), 42);
+                CHECK_EQ(destination[10].value(), 7);
+                CHECK_EQ(destination[12].value(), 9);
+            }
+
+            SUBCASE("a view of the destination copies the source slice first")
+            {
+                array destination(test::make_int_array({1, 2, 3}));
+                const array source = destination.view();
+
+                destination.insert(destination.cbegin() + 1, source.cbegin(), source.cbegin() + 2, 2);
+
+                CHECK(destination == array(test::make_int_array({1, 1, 2, 1, 2, 2, 3})));
+            }
+
+            SUBCASE("a slice view of the destination copies the source slice first")
+            {
+                array destination(test::make_int_array({1, 2, 3}));
+                const array source = destination.slice_view(1, 3);
+
+                destination.insert(destination.cbegin(), source.cbegin(), source.cend());
+
+                CHECK(destination == array(test::make_int_array({2, 3, 1, 2, 3})));
             }
 
             SUBCASE("different concrete array types with the same data type throw")

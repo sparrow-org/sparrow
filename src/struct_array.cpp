@@ -106,7 +106,8 @@ namespace sparrow
 
     auto struct_array::value(size_type i) const -> inner_const_reference
     {
-        return struct_const_reference{m_children, i};
+        // The children are not sliced with their parent: its offset applies to each of them.
+        return struct_const_reference{m_children, i + static_cast<size_type>(get_arrow_proxy().offset())};
     }
 
     auto struct_array::make_children() -> children_type

@@ -700,6 +700,65 @@ namespace sparrow
             CHECK(arr[3] == other[1]);
         }
 
+        TEST_CASE("inserting map rows with a null into a map without null")
+        {
+            map_array arr = make_int_map();
+            const map_array other = make_int_map();
+            std::vector<map_array::value_type> rows;
+            rows.push_back(make_nullable(map_value(other[0].value())));
+            rows.push_back(make_nullable(map_value(other[1].value()), false));
+            arr.insert(std::next(arr.cbegin()), rows.begin(), rows.end());
+            REQUIRE_EQ(arr.size(), 4);
+            CHECK_EQ(arr.null_count(), 1);
+            CHECK(arr[0] == other[0]);
+            CHECK(arr[1] == other[0]);
+            CHECK_FALSE(arr[2].has_value());
+            CHECK(arr[3] == other[1]);
+        }
+
+        TEST_CASE("inserting several map rows with a null in the middle")
+        {
+            // Rows: valid, null.
+            map_array arr(
+                array(primitive_array<std::int32_t>(std::vector<std::int32_t>{1, 2})),
+                array(primitive_array<std::int32_t>(std::vector<std::int32_t>{3, 4})),
+                map_array::offset_from_sizes(std::vector<std::size_t>{1, 1}),
+                std::vector<bool>{true, false}
+            );
+            const map_array other = make_int_map();
+            std::vector<map_array::value_type> rows;
+            rows.push_back(make_nullable(map_value(other[1].value())));
+            rows.push_back(make_nullable(map_value(other[0].value()), false));
+            rows.push_back(make_nullable(map_value(other[0].value())));
+            arr.insert(std::next(arr.cbegin()), rows.begin(), rows.end());
+            REQUIRE_EQ(arr.size(), 5);
+            CHECK_EQ(arr.null_count(), 2);
+            CHECK(arr[0] == other[0]);
+            CHECK(arr[1] == other[1]);
+            CHECK_FALSE(arr[2].has_value());
+            CHECK(arr[3] == other[0]);
+            CHECK_FALSE(arr[4].has_value());
+        }
+
+        TEST_CASE("inserting a view of a map array into itself")
+        {
+            const array original(make_int_map());
+
+            array from_view = original;
+            const array view = from_view.view();
+            from_view.insert(from_view.cend(), view.cbegin(), view.cend());
+            REQUIRE_EQ(from_view.size(), 4);
+            CHECK(from_view.slice(0, 2) == original);
+            CHECK(from_view.slice(2, 4) == original);
+
+            array from_slice_view = original;
+            const array slice_view = from_slice_view.slice_view(1, 2);
+            from_slice_view.insert(from_slice_view.cend(), slice_view.cbegin(), slice_view.cend());
+            REQUIRE_EQ(from_slice_view.size(), 3);
+            CHECK(from_slice_view.slice(0, 2) == original);
+            CHECK(from_slice_view[2] == original[1]);
+        }
+
         TEST_CASE("inserting a map array into itself")
         {
             array arr(make_int_map());

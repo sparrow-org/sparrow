@@ -53,9 +53,6 @@ namespace sparrow
     SPARROW_API void
     append_values(array& destination, const std::vector<array_traits::value_type>& values);
 
-    SPARROW_API void
-    append_values(array& destination, std::vector<array_traits::value_type>&& values);
-
     /**
      * Inserts one type-erased value at the given position in a dynamically typed array.
      *
