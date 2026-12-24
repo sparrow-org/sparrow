@@ -12,8 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <algorithm>
+#include <array>
 #include <concepts>
 #include <cstdint>
+#include <cstring>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -2475,6 +2478,62 @@ namespace sparrow
             ints.resize(3, array::value_type(make_nullable(std::string("x"))));
             ints.resize(1, array::value_type(make_nullable(std::string("x"))));
             CHECK(ints == array(test::make_int_array({7})));
+        }
+
+        TEST_CASE("writing view elements")
+        {
+            const std::string a = "first long string, buffer zero";
+            const std::string b = "second long string, buffer one";
+            const auto check_values = [](const array& arr, const std::vector<std::string>& expected)
+            {
+                REQUIRE_EQ(arr.size(), expected.size());
+                for (std::size_t i = 0; i < expected.size(); ++i)
+                {
+                    CAPTURE(i);
+                    CHECK_NULLABLE_VARIANT_EQ(arr[i], std::string_view(expected[i]));
+                }
+            };
+
+            SUBCASE("views sharing bytes")
+            {
+                // The values are `a`, `a` and `b`, the first two reading the same bytes.
+                const auto make_shared = [&]
+                {
+                    const auto length = static_cast<std::int32_t>(a.size());
+                    const std::array<std::int32_t, 12> fields{length, 0, 0, 0, length, 0, 0, 0, length, 0, 0, length};
+                    u8_buffer<std::uint8_t> views(sizeof(fields));
+                    std::memcpy(views.data(), fields.data(), sizeof(fields));
+                    std::vector<u8_buffer<std::uint8_t>> data;
+                    data.emplace_back(a.size() + b.size());
+                    std::ranges::copy(a + b, data[0].data());
+                    return array(
+                        string_view_array(std::size_t(3), std::move(views), std::move(data), std::vector<std::size_t>{})
+                    );
+                };
+                for (const std::size_t size : {std::size_t(5), std::size_t(20), a.size(), std::size_t(50)})
+                {
+                    CAPTURE(size);
+                    array arr = make_shared();
+                    const std::string written(size, 'x');
+                    arr[0] = array::value_type(make_nullable(written));
+                    check_values(arr, {written, a, b});
+                }
+            }
+
+            SUBCASE("many writes")
+            {
+                array arr(string_view_array(std::vector<std::string>{a, b, "short"}, true));
+                std::vector<std::string> expected{a, b, "short"};
+                for (std::size_t i = 0; i < 2000; ++i)
+                {
+                    const std::size_t index = i % 3;
+                    expected[index] = std::string(13 + i % 40, static_cast<char>('a' + i % 26));
+                    arr[index] = array::value_type(make_nullable(expected[index]));
+                }
+                check_values(arr, expected);
+                // Replaced values do not pile up.
+                CHECK_LT(::sparrow::detail::array_access::get_arrow_proxy(arr).buffers()[2].size(), 1000);
+            }
         }
 
         TEST_CASE("fixed size layouts append nulls")
