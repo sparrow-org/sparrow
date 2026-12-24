@@ -88,7 +88,8 @@ namespace sparrow
         for (std::size_t i = 0; i < column_size; ++i)
         {
             m_name_list.emplace_back(sch.children[i]->name);
-            m_array_list.emplace_back(array(std::move(*(arr.children[i])), std::move(*(sch.children[i]))));
+            array column(std::move(*(arr.children[i])), std::move(*(sch.children[i])));
+            m_array_list.emplace_back(to_column(std::move(column), arr, true));
             *(arr.children[i]) = make_empty_arrow_array();
             *(sch.children[i]) = make_empty_arrow_schema();
         }
@@ -124,21 +125,14 @@ namespace sparrow
         SPARROW_ASSERT_TRUE(owns_arrow_schema(arr));
 
         auto [struct_arr, struct_sch] = extract_arrow_structures(std::move(arr));
-        const auto offset = static_cast<std::size_t>(struct_arr.offset);
-        const auto length = static_cast<std::size_t>(struct_arr.length);
         auto n_children = static_cast<std::size_t>(struct_arr.n_children);
         m_name_list.reserve(n_children);
         m_array_list.reserve(n_children);
         for (std::size_t i = 0; i < n_children; ++i)
         {
             array arr(move_array(*(struct_arr.children[i])), move_schema(*(struct_sch.children[i])));
-            // The columns hold the rows of the struct array, which may be a slice of its children.
-            if (offset != 0 || arr.size() != length)
-            {
-                arr.slice_inplace(offset, offset + length);
-            }
             m_name_list.push_back(std::string(arr.name().value()));
-            m_array_list.push_back(std::move(arr));
+            m_array_list.push_back(to_column(std::move(arr), struct_arr, true));
         }
         update_array_map_cache();
         struct_arr.release(&struct_arr);
@@ -307,6 +301,23 @@ namespace sparrow
         SPARROW_ASSERT_TRUE(opt_col_name.has_value());
         std::string name(opt_col_name.value());
         add_column_reference(std::move(name), column);
+    }
+
+    array record_batch::to_column(array child, const ArrowArray& parent, bool owns_child)
+    {
+        const auto start = static_cast<std::size_t>(parent.offset);
+        const auto end = start + static_cast<std::size_t>(parent.length);
+        if (start == 0 && child.size() == end)
+        {
+            return child;
+        }
+        SPARROW_ASSERT_TRUE(end <= child.size());
+        if (!owns_child)
+        {
+            return child.slice_view(start, end);
+        }
+        child.slice_inplace(start, end);
+        return child;
     }
 
     void record_batch::partial_init_from_schema(const ArrowSchema& sch)

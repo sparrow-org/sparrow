@@ -524,6 +524,17 @@ namespace sparrow
         SPARROW_API void partial_init_from_schema(const ArrowSchema& sch);
 
         /**
+         * @brief Restricts an imported child to the rows of its parent struct.
+         *
+         * @param child A child of the struct.
+         * @param parent The struct, whose offset and length select the rows of its children.
+         * @param owns_child Whether \p child owns its ArrowArray. A borrowed one belongs to the
+         *                   caller, so it is sliced through a view that leaves it untouched.
+         */
+        [[nodiscard]] SPARROW_API static array
+        to_column(array child, const ArrowArray& parent, bool owns_child);
+
+        /**
          * @brief Converts a range to a vector of the specified type.
          *
          * @tparam U The element type of the resulting vector
@@ -677,7 +688,8 @@ namespace sparrow
         for (std::size_t i = 0; i < column_size; ++i)
         {
             m_name_list.emplace_back(sch->children[i]->name);
-            m_array_list.emplace_back(array(std::move(*(arr.children[i])), sch->children[i]));
+            array column(std::move(*(arr.children[i])), sch->children[i]);
+            m_array_list.emplace_back(to_column(std::move(column), arr, true));
             *(arr.children[i]) = make_empty_arrow_array();
         }
         arr.release(&arr);
@@ -692,7 +704,8 @@ namespace sparrow
         for (std::size_t i = 0; i < column_size; ++i)
         {
             m_name_list.emplace_back(sch->children[i]->name);
-            m_array_list.emplace_back(array(arr->children[i], sch->children[i]));
+            array column(arr->children[i], sch->children[i]);
+            m_array_list.emplace_back(to_column(std::move(column), *arr, false));
         }
         update_array_map_cache();
     }
