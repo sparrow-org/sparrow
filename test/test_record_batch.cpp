@@ -18,6 +18,7 @@
 #include "sparrow/fixed_width_binary_array.hpp"
 #include "sparrow/primitive_array.hpp"
 #include "sparrow/record_batch.hpp"
+#include "sparrow/utils/contracts.hpp"
 #include "sparrow/variable_size_binary_array.hpp"
 
 #include "doctest/doctest.h"
@@ -391,6 +392,32 @@ namespace sparrow
                 arr.release(&arr);
                 sch.release(&sch);
             }
+        }
+
+        TEST_CASE("construct from malformed C structures")
+        {
+            std::vector<array> children;
+            children.emplace_back(primitive_array<std::int32_t>(std::vector<std::int32_t>{0, 1}, false, "ints"));
+            struct_array source(std::move(children), false);
+            auto [arr, sch] = extract_arrow_structures(std::move(source));
+
+            SUBCASE("unnamed column")
+            {
+                const char* const name = sch.children[0]->name;
+                sch.children[0]->name = nullptr;
+                CHECK_THROWS_AS(record_batch(&arr, &sch), sparrow::contract_assertion_error);
+                sch.children[0]->name = name;
+            }
+
+            SUBCASE("array and schema with different numbers of children")
+            {
+                arr.n_children = 0;
+                CHECK_THROWS_AS(record_batch(&arr, &sch), sparrow::contract_assertion_error);
+                arr.n_children = 1;
+            }
+
+            arr.release(&arr);
+            sch.release(&sch);
         }
 
         TEST_CASE("extract_struct_array")

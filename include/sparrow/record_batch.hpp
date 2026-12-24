@@ -50,7 +50,7 @@ namespace sparrow
      * Concurrent lookups are safe while the batch and its columns are not being modified.
      *
      * @pre All arrays must have the same length
-     * @pre Column names must be unique within the record batch
+     * @pre Column names should be unique: of two columns with the same name, lookups by name find the last
      * @pre Referenced arrays must outlive the record batch
      * @post Maintains consistent mapping between names and arrays
      * @post Provides O(1) access to columns by index and O(1) average access by name
@@ -104,20 +104,19 @@ namespace sparrow
          * @tparam NR Input range type for names (convertible to std::string)
          * @tparam CR Input range type for arrays
          * @tparam METADATA_RANGE Type of metadata container (default: std::vector<metadata_pair>)
-         * @param names Input range of column names (must be unique)
+         * @param names Input range of column names
          * @param columns Input range of arrays (must have equal lengths)
          * @param name Optional name for the record batch itself
          * @param metadata Optional metadata for the record batch
          *
          * @pre std::ranges::size(names) == std::ranges::size(columns)
-         * @pre All names in the range must be unique
+         * @pre No name is empty
          * @pre All arrays must have the same length
-         * @pre Names must be convertible to std::string
          * @post Record batch contains mapping from names to arrays
          * @post Internal consistency is maintained
          * @post Array map cache is properly initialized
          *
-         * @throws std::invalid_argument if preconditions are violated
+         * @note Violating a precondition is a contract failure. Duplicate names are accepted.
          */
         template <
             std::ranges::input_range NR,
@@ -147,13 +146,12 @@ namespace sparrow
          * @param metadata Optional metadata for the record batch
          *
          * @pre All arrays must have non-empty names (arr.name().has_value() && !arr.name()->empty())
-         * @pre All array names must be unique within the range
          * @pre All arrays must have the same length
          * @post Record batch contains arrays mapped to their internal names
          * @post Internal consistency is maintained
          *
-         * @throws std::invalid_argument if any array lacks a name or names are not unique
-         * @throws std::invalid_argument if arrays have different lengths
+         * @note Violating a precondition is a contract failure, except for an array without a name, which
+         * throws std::bad_optional_access. Duplicate names are accepted.
          */
         template <std::ranges::input_range CR, input_metadata_container METADATA_RANGE = std::vector<metadata_pair>>
             requires std::same_as<std::ranges::range_value_t<CR>, array>
@@ -168,14 +166,20 @@ namespace sparrow
          *
          * @param init Initializer list of std::pair<name_type, array>
          *
-         * @pre All names in the initializer list must be unique
+         * @pre No name is empty
          * @pre All arrays must have the same length
          * @post Record batch contains the specified name-array mappings
          * @post Internal consistency is maintained
          *
-         * @throws std::invalid_argument if names are not unique or arrays have different lengths
+         * @note Violating a precondition is a contract failure. Duplicate names are accepted.
          */
         SPARROW_API record_batch(initializer_type init);
+
+        /*
+         * The constructors from Arrow C structures take a struct: each child is a column, restricted
+         * to the rows selected by the offset and length of the struct. Every child must be named. The
+         * validity of the struct itself is ignored, as a record batch has no null rows.
+         */
 
         /**
          * Constructs a \ref record_batch from the given Arrow C structures, whose
@@ -524,15 +528,17 @@ namespace sparrow
         SPARROW_API void partial_init_from_schema(const ArrowSchema& sch);
 
         /**
-         * @brief Restricts an imported child to the rows of its parent struct.
+         * @brief Appends one column per child of an imported struct, restricted to the struct's rows.
          *
-         * @param child A child of the struct.
-         * @param parent The struct, whose offset and length select the rows of its children.
-         * @param owns_child Whether \p child owns its ArrowArray. A borrowed one belongs to the
-         *                   caller, so it is sliced through a view that leaves it untouched.
+         * @param arr The struct, whose offset and length select the rows of its children.
+         * @param sch The schema of the struct.
+         * @param owns_columns Whether the columns own their ArrowArray. A borrowed one belongs to the
+         *                     caller, so it is sliced through a view that leaves it untouched.
+         * @param make_column Returns the column built from the child at the given index.
          */
-        [[nodiscard]] SPARROW_API static array
-        to_column(array child, const ArrowArray& parent, bool owns_child);
+        template <class MAKE_COLUMN>
+        void
+        import_columns(const ArrowArray& arr, const ArrowSchema& sch, bool owns_columns, MAKE_COLUMN make_column);
 
         /**
          * @brief Converts a range to a vector of the specified type.
@@ -676,36 +682,6 @@ namespace sparrow
             {
                 m_array_list.emplace_back(std::move(col));
             }
-        }
-        update_array_map_cache();
-    }
-
-    template <class AS>
-    void record_batch::init(ArrowArray&& arr, AS* sch)
-    {
-        partial_init_from_schema(*sch);
-        std::size_t column_size = m_name_list.capacity();
-        for (std::size_t i = 0; i < column_size; ++i)
-        {
-            m_name_list.emplace_back(sch->children[i]->name);
-            array column(std::move(*(arr.children[i])), sch->children[i]);
-            m_array_list.emplace_back(to_column(std::move(column), arr, true));
-            *(arr.children[i]) = make_empty_arrow_array();
-        }
-        arr.release(&arr);
-        update_array_map_cache();
-    }
-
-    template <class AA, class AS>
-    void record_batch::init(AA* arr, AS* sch)
-    {
-        partial_init_from_schema(*sch);
-        std::size_t column_size = m_name_list.capacity();
-        for (std::size_t i = 0; i < column_size; ++i)
-        {
-            m_name_list.emplace_back(sch->children[i]->name);
-            array column(arr->children[i], sch->children[i]);
-            m_array_list.emplace_back(to_column(std::move(column), *arr, false));
         }
         update_array_map_cache();
     }
